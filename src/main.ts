@@ -1,6 +1,7 @@
 import * as core from '@actions/core'
 import { setup } from './setup'
 import { start } from './start'
+import { saveStartupResult } from './startup-result'
 
 async function run(): Promise<void> {
   try {
@@ -9,10 +10,12 @@ async function run(): Promise<void> {
     if (!ebpfSupported) {
       core.setOutput('supported', 'false')
       core.saveState('cargowall-skipped', 'true')
+      saveStartupResult(false)
       return
     }
 
-    await start()
+    const result = await start()
+    saveStartupResult(result.supported)
   } catch (error) {
     if (error instanceof Error) {
       core.setFailed(error.message)

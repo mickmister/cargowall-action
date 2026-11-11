@@ -18,7 +18,7 @@ npm install
 npm run build
 ```
 
-The `dist/` directory must be committed — GitHub Actions runs the compiled output directly.
+The `dist/` directory must be committed — GitHub Actions runs the compiled output directly. The generated `pre/action.yml` file also must be committed when the base `action.yml` file changes.
 
 ### Bumping the cargowall version
 

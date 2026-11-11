@@ -67,6 +67,22 @@ jobs:
 >
 > The action makes **no GitHub API calls** — `actions: read` is not used. Per-step attribution is causal (eBPF process/socket tagging in the cargowall binary) and step names come from the runner's local Worker log: each step that ran, with the runner's id for it (the `GITHUB_ACTION` its processes carry). A cargowall binary that reads those ids names each step's processes by the id it reads from them in the kernel; an older one matches them by time. Steps skipped by `if:` are left out.
 
+### Start before other actions' pre hooks
+
+Use the `/pre` action entry point to initialize CargoWall before other pre hooks that actions may have in your workflow. It uses the same inputs as the root action.
+
+```yaml
+- uses: code-cargo/cargowall-action/pre@v1
+  id: cargowall
+  with:
+    allowed-hosts: |
+      registry.npmjs.org
+      otherhost.com
+- uses: otheraction/actions/instrument-with-pre-action@v1
+```
+
+Note that because this is running earlier in the workflow, values passed in cannot depend on a file in the repository. Even if the checkout step is placed before this in the workflow job, the parameters will be evaluated during the pre phase of the action and will run before the checkout.
+
 ### How Hostnames Match
 
 A plain hostname also matches its subdomains, at any depth:

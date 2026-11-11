@@ -27440,6 +27440,12 @@ function sleep2(ms) {
   return new Promise((resolve3) => setTimeout(resolve3, ms));
 }
 
+// src/startup-result.ts
+var STARTUP_RESULT = "cargowall-startup-result";
+function saveStartupResult(supported) {
+  saveState(STARTUP_RESULT, supported ? "ready" : "unsupported");
+}
+
 // src/main.ts
 async function run() {
   try {
@@ -27447,9 +27453,11 @@ async function run() {
     if (!ebpfSupported) {
       setOutput("supported", "false");
       saveState("cargowall-skipped", "true");
+      saveStartupResult(false);
       return;
     }
-    await start();
+    const result = await start();
+    saveStartupResult(result.supported);
   } catch (error2) {
     if (error2 instanceof Error) {
       setFailed(error2.message);
