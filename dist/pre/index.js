@@ -6,7 +6,11 @@ var __getOwnPropNames = Object.getOwnPropertyNames;
 var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
 var __commonJS = (cb, mod) => function __require() {
-  return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
+  try {
+    return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
+  } catch (e) {
+    throw mod = 0, e;
+  }
 };
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
@@ -1064,14 +1068,14 @@ var require_util = __commonJS({
         }
         const port = url.port != null ? url.port : url.protocol === "https:" ? 443 : 80;
         let origin = url.origin != null ? url.origin : `${url.protocol || ""}//${url.hostname || ""}:${port}`;
-        let path5 = url.path != null ? url.path : `${url.pathname || ""}${url.search || ""}`;
+        let path6 = url.path != null ? url.path : `${url.pathname || ""}${url.search || ""}`;
         if (origin[origin.length - 1] === "/") {
           origin = origin.slice(0, origin.length - 1);
         }
-        if (path5 && path5[0] !== "/") {
-          path5 = `/${path5}`;
+        if (path6 && path6[0] !== "/") {
+          path6 = `/${path6}`;
         }
-        return new URL(`${origin}${path5}`);
+        return new URL(`${origin}${path6}`);
       }
       if (!isHttpOrHttpsPrefixed(url.origin || url.protocol)) {
         throw new InvalidArgumentError("Invalid URL protocol: the URL must start with `http:` or `https:`.");
@@ -1522,39 +1526,39 @@ var require_diagnostics = __commonJS({
       });
       diagnosticsChannel.channel("undici:client:sendHeaders").subscribe((evt) => {
         const {
-          request: { method, path: path5, origin }
+          request: { method, path: path6, origin }
         } = evt;
-        debuglog("sending request to %s %s/%s", method, origin, path5);
+        debuglog("sending request to %s %s/%s", method, origin, path6);
       });
       diagnosticsChannel.channel("undici:request:headers").subscribe((evt) => {
         const {
-          request: { method, path: path5, origin },
+          request: { method, path: path6, origin },
           response: { statusCode }
         } = evt;
         debuglog(
           "received response to %s %s/%s - HTTP %d",
           method,
           origin,
-          path5,
+          path6,
           statusCode
         );
       });
       diagnosticsChannel.channel("undici:request:trailers").subscribe((evt) => {
         const {
-          request: { method, path: path5, origin }
+          request: { method, path: path6, origin }
         } = evt;
-        debuglog("trailers received from %s %s/%s", method, origin, path5);
+        debuglog("trailers received from %s %s/%s", method, origin, path6);
       });
       diagnosticsChannel.channel("undici:request:error").subscribe((evt) => {
         const {
-          request: { method, path: path5, origin },
+          request: { method, path: path6, origin },
           error: error2
         } = evt;
         debuglog(
           "request to %s %s/%s errored - %s",
           method,
           origin,
-          path5,
+          path6,
           error2.message
         );
       });
@@ -1603,9 +1607,9 @@ var require_diagnostics = __commonJS({
         });
         diagnosticsChannel.channel("undici:client:sendHeaders").subscribe((evt) => {
           const {
-            request: { method, path: path5, origin }
+            request: { method, path: path6, origin }
           } = evt;
-          debuglog("sending request to %s %s/%s", method, origin, path5);
+          debuglog("sending request to %s %s/%s", method, origin, path6);
         });
       }
       diagnosticsChannel.channel("undici:websocket:open").subscribe((evt) => {
@@ -1668,7 +1672,7 @@ var require_request = __commonJS({
     var kHandler = /* @__PURE__ */ Symbol("handler");
     var Request = class {
       constructor(origin, {
-        path: path5,
+        path: path6,
         method,
         body,
         headers,
@@ -1683,11 +1687,11 @@ var require_request = __commonJS({
         expectContinue,
         servername
       }, handler2) {
-        if (typeof path5 !== "string") {
+        if (typeof path6 !== "string") {
           throw new InvalidArgumentError("path must be a string");
-        } else if (path5[0] !== "/" && !(path5.startsWith("http://") || path5.startsWith("https://")) && method !== "CONNECT") {
+        } else if (path6[0] !== "/" && !(path6.startsWith("http://") || path6.startsWith("https://")) && method !== "CONNECT") {
           throw new InvalidArgumentError("path must be an absolute URL or start with a slash");
-        } else if (invalidPathRegex.test(path5)) {
+        } else if (invalidPathRegex.test(path6)) {
           throw new InvalidArgumentError("invalid request path");
         }
         if (typeof method !== "string") {
@@ -1753,7 +1757,7 @@ var require_request = __commonJS({
         this.completed = false;
         this.aborted = false;
         this.upgrade = upgrade || null;
-        this.path = query ? buildURL(path5, query) : path5;
+        this.path = query ? buildURL(path6, query) : path6;
         this.origin = origin;
         this.idempotent = idempotent == null ? method === "HEAD" || method === "GET" : idempotent;
         this.blocking = blocking == null ? false : blocking;
@@ -1850,10 +1854,66 @@ var require_request = __commonJS({
           return false;
         }
       }
-      onUpgrade(statusCode, headers, socket) {
+      /**
+       * @param {number|null} statusCode
+       * @param {Buffer[]|null} headers
+       * @param {import('node:stream').Duplex} socket
+       * @param {string} [statusText]
+       */
+      onUpgrade(statusCode, headers, socket, statusText = "") {
+        this.onFinally();
         assert(!this.aborted);
         assert(!this.completed);
-        return this[kHandler].onUpgrade(statusCode, headers, socket);
+        if (statusCode !== null) {
+          this.#publishUpgradeHeaders(statusCode, headers, statusText);
+        }
+        const result = this[kHandler].onUpgrade(statusCode, headers, socket);
+        if (!this.aborted) {
+          this.completed = true;
+          if (statusCode !== null) {
+            this.#publishUpgradeTrailers();
+          }
+        }
+        return result;
+      }
+      /**
+       * @param {number} statusCode
+       * @param {import('node:http2').IncomingHttpHeaders} headers
+       * @param {(headers: import('node:http2').IncomingHttpHeaders) => Buffer[]} parseHeaders
+       * @param {string} [statusText]
+       */
+      onUpgradeResponse(statusCode, headers, parseHeaders, statusText = "") {
+        assert(!this.aborted);
+        assert(this.completed);
+        if (channels.headers.hasSubscribers) {
+          this.#publishUpgradeHeaders(statusCode, parseHeaders(headers), statusText);
+        }
+        this.#publishUpgradeTrailers();
+      }
+      /**
+       * @param {Error} error
+       */
+      onUpgradeError(error2) {
+        assert(!this.aborted);
+        assert(this.completed);
+        if (channels.error.hasSubscribers) {
+          channels.error.publish({ request: this, error: error2 });
+        }
+      }
+      /**
+       * @param {number} statusCode
+       * @param {Buffer[]} headers
+       * @param {string} statusText
+       */
+      #publishUpgradeHeaders(statusCode, headers, statusText) {
+        if (channels.headers.hasSubscribers) {
+          channels.headers.publish({ request: this, response: { statusCode, headers, statusText } });
+        }
+      }
+      #publishUpgradeTrailers() {
+        if (channels.trailers.hasSubscribers) {
+          channels.trailers.publish({ request: this, trailers: [] });
+        }
       }
       onComplete(trailers) {
         this.onFinally();
@@ -1920,7 +1980,11 @@ var require_request = __commonJS({
           } else if (typeof val[i] === "object") {
             throw new InvalidArgumentError(`invalid ${key} header`);
           } else {
-            arr.push(`${val[i]}`);
+            const str = `${val[i]}`;
+            if (!isValidHeaderValue(str)) {
+              throw new InvalidArgumentError(`invalid ${key} header`);
+            }
+            arr.push(str);
           }
         }
         val = arr;
@@ -1932,6 +1996,9 @@ var require_request = __commonJS({
         val = "";
       } else {
         val = `${val}`;
+        if (!isValidHeaderValue(val)) {
+          throw new InvalidArgumentError(`invalid ${key} header`);
+        }
       }
       if (headerName === "host") {
         if (request2.host !== null) {
@@ -2031,6 +2098,7 @@ var require_dispatcher = __commonJS({
 var require_dispatcher_base = __commonJS({
   "node_modules/undici/lib/dispatcher/dispatcher-base.js"(exports2, module2) {
     "use strict";
+    var buffer = require("node:buffer");
     var Dispatcher = require_dispatcher();
     var {
       ClientDestroyedError,
@@ -2042,6 +2110,7 @@ var require_dispatcher_base = __commonJS({
     var kOnClosed = /* @__PURE__ */ Symbol("onClosed");
     var kInterceptedDispatch = /* @__PURE__ */ Symbol("Intercepted Dispatch");
     var kWebSocketOptions = /* @__PURE__ */ Symbol("webSocketOptions");
+    var kEventSourceOptions = /* @__PURE__ */ Symbol("eventSourceOptions");
     var DispatcherBase = class extends Dispatcher {
       constructor(opts) {
         super();
@@ -2050,10 +2119,17 @@ var require_dispatcher_base = __commonJS({
         this[kClosed] = false;
         this[kOnClosed] = [];
         this[kWebSocketOptions] = opts?.webSocket ?? {};
+        this[kEventSourceOptions] = opts?.eventSource ?? {};
       }
       get webSocketOptions() {
         return {
+          maxFragments: this[kWebSocketOptions].maxFragments ?? 131072,
           maxPayloadSize: this[kWebSocketOptions].maxPayloadSize ?? 128 * 1024 * 1024
+        };
+      }
+      get eventSourceOptions() {
+        return {
+          maxEventSize: this[kEventSourceOptions].maxEventSize ?? buffer.kStringMaxLength
         };
       }
       get destroyed() {
@@ -2078,9 +2154,9 @@ var require_dispatcher_base = __commonJS({
       }
       close(callback) {
         if (callback === void 0) {
-          return new Promise((resolve2, reject) => {
+          return new Promise((resolve3, reject) => {
             this.close((err, data) => {
-              return err ? reject(err) : resolve2(data);
+              return err ? reject(err) : resolve3(data);
             });
           });
         }
@@ -2118,12 +2194,12 @@ var require_dispatcher_base = __commonJS({
           err = null;
         }
         if (callback === void 0) {
-          return new Promise((resolve2, reject) => {
+          return new Promise((resolve3, reject) => {
             this.destroy(err, (err2, data) => {
               return err2 ? (
                 /* istanbul ignore next: should never error */
                 reject(err2)
-              ) : resolve2(data);
+              ) : resolve3(data);
             });
           });
         }
@@ -4390,8 +4466,8 @@ var require_util2 = __commonJS({
     function createDeferredPromise() {
       let res;
       let rej;
-      const promise = new Promise((resolve2, reject) => {
-        res = resolve2;
+      const promise = new Promise((resolve3, reject) => {
+        res = resolve3;
         rej = reject;
       });
       return { promise, resolve: res, reject: rej };
@@ -5661,6 +5737,7 @@ var require_client_h1 = __commonJS({
       RequestContentLengthMismatchError,
       ResponseContentLengthMismatchError,
       RequestAbortedError,
+      InvalidArgumentError,
       HeadersTimeoutError,
       HeadersOverflowError,
       SocketError,
@@ -5707,6 +5784,9 @@ var require_client_h1 = __commonJS({
     var FastBuffer = Buffer[Symbol.species];
     var addListener = util.addListener;
     var removeAllListeners = util.removeAllListeners;
+    var kIdleSocketValidation = /* @__PURE__ */ Symbol("kIdleSocketValidation");
+    var kIdleSocketValidationTimeout = /* @__PURE__ */ Symbol("kIdleSocketValidationTimeout");
+    var kSocketUsed = /* @__PURE__ */ Symbol("kSocketUsed");
     var extractBody;
     async function lazyllhttp() {
       const llhttpWasmData = process.env.JEST_WORKER_ID ? require_llhttp_wasm() : void 0;
@@ -5869,23 +5949,54 @@ var require_client_h1 = __commonJS({
             currentBufferRef = null;
           }
           const offset = llhttp.llhttp_get_error_pos(this.ptr) - currentBufferPtr;
-          if (ret === constants3.ERROR.PAUSED_UPGRADE) {
-            this.onUpgrade(data.slice(offset));
-          } else if (ret === constants3.ERROR.PAUSED) {
-            this.paused = true;
-            socket.unshift(data.slice(offset));
-          } else if (ret !== constants3.ERROR.OK) {
-            const ptr = llhttp.llhttp_get_error_reason(this.ptr);
-            let message = "";
-            if (ptr) {
-              const len = new Uint8Array(llhttp.memory.buffer, ptr).indexOf(0);
-              message = "Response does not match the HTTP/1.1 protocol (" + Buffer.from(llhttp.memory.buffer, ptr, len).toString() + ")";
+          if (ret !== constants3.ERROR.OK) {
+            const body = data.subarray(offset);
+            if (ret === constants3.ERROR.PAUSED_UPGRADE) {
+              this.onUpgrade(body);
+            } else if (ret === constants3.ERROR.PAUSED) {
+              this.paused = true;
+              socket.unshift(body);
+            } else {
+              throw this.createError(ret, body);
             }
-            throw new HTTPParserError(message, constants3.ERROR[ret], data.slice(offset));
           }
         } catch (err) {
           util.destroy(socket, err);
         }
+      }
+      finish() {
+        assert(currentParser === null);
+        assert(this.ptr != null);
+        assert(!this.paused);
+        const { llhttp } = this;
+        let ret;
+        try {
+          currentParser = this;
+          ret = llhttp.llhttp_finish(this.ptr);
+        } finally {
+          currentParser = null;
+        }
+        if (ret === constants3.ERROR.OK) {
+          return null;
+        }
+        if (ret === constants3.ERROR.PAUSED || ret === constants3.ERROR.PAUSED_UPGRADE) {
+          this.paused = true;
+          return null;
+        }
+        return this.createError(ret, EMPTY_BUF);
+      }
+      createError(ret, data) {
+        const { llhttp, contentLength, bytesRead } = this;
+        if (contentLength && bytesRead !== parseInt(contentLength, 10)) {
+          return new ResponseContentLengthMismatchError();
+        }
+        const ptr = llhttp.llhttp_get_error_reason(this.ptr);
+        let message = "";
+        if (ptr) {
+          const len = new Uint8Array(llhttp.memory.buffer, ptr).indexOf(0);
+          message = "Response does not match the HTTP/1.1 protocol (" + Buffer.from(llhttp.memory.buffer, ptr, len).toString() + ")";
+        }
+        return new HTTPParserError(message, constants3.ERROR[ret], data);
       }
       destroy() {
         assert(this.ptr != null);
@@ -5904,6 +6015,10 @@ var require_client_h1 = __commonJS({
       onMessageBegin() {
         const { socket, client } = this;
         if (socket.destroyed) {
+          return -1;
+        }
+        if (client[kRunning] === 0) {
+          util.destroy(socket, new SocketError("bad response", util.getSocketInfo(socket)));
           return -1;
         }
         const request2 = client[kQueue][client[kRunningIdx]];
@@ -5949,7 +6064,7 @@ var require_client_h1 = __commonJS({
         }
       }
       onUpgrade(head) {
-        const { upgrade, client, socket, headers, statusCode } = this;
+        const { upgrade, client, socket, headers, statusCode, statusText } = this;
         assert(upgrade);
         assert(client[kSocket] === socket);
         assert(!socket.destroyed);
@@ -5974,15 +6089,20 @@ var require_client_h1 = __commonJS({
         client[kQueue][client[kRunningIdx]++] = null;
         client.emit("disconnect", client[kUrl], [client], new InformationalError("upgrade"));
         try {
-          request2.onUpgrade(statusCode, headers, socket);
-        } catch (err) {
-          util.destroy(socket, err);
+          request2.onUpgrade(statusCode, headers, socket, statusText);
+        } catch (error2) {
+          util.errorRequest(client, request2, error2);
+          util.destroy(socket, error2);
         }
         client[kResume]();
       }
       onHeadersComplete(statusCode, upgrade, shouldKeepAlive) {
         const { client, socket, headers, statusText } = this;
         if (socket.destroyed) {
+          return -1;
+        }
+        if (client[kRunning] === 0) {
+          util.destroy(socket, new SocketError("bad response", util.getSocketInfo(socket)));
           return -1;
         }
         const request2 = client[kQueue][client[kRunningIdx]];
@@ -6110,6 +6230,7 @@ var require_client_h1 = __commonJS({
         }
         request2.onComplete(headers);
         client[kQueue][client[kRunningIdx]++] = null;
+        socket[kSocketUsed] = true;
         if (socket[kWriting]) {
           assert(client[kRunning] === 0);
           util.destroy(socket, new InformationalError("reset"));
@@ -6153,12 +6274,18 @@ var require_client_h1 = __commonJS({
       socket[kWriting] = false;
       socket[kReset] = false;
       socket[kBlocking] = false;
+      socket[kIdleSocketValidation] = 0;
+      socket[kIdleSocketValidationTimeout] = null;
+      socket[kSocketUsed] = false;
       socket[kParser] = new Parser(client, socket, llhttpInstance);
       addListener(socket, "error", function(err) {
-        assert(err.code !== "ERR_TLS_CERT_ALTNAME_INVALID");
         const parser = this[kParser];
         if (err.code === "ECONNRESET" && parser.statusCode && !parser.shouldKeepAlive) {
-          parser.onMessageComplete();
+          const parserErr = parser.finish();
+          if (parserErr) {
+            this[kError] = parserErr;
+            this[kClient][kOnError](parserErr);
+          }
           return;
         }
         this[kError] = err;
@@ -6173,7 +6300,10 @@ var require_client_h1 = __commonJS({
       addListener(socket, "end", function() {
         const parser = this[kParser];
         if (parser.statusCode && !parser.shouldKeepAlive) {
-          parser.onMessageComplete();
+          const parserErr = parser.finish();
+          if (parserErr) {
+            util.destroy(this, parserErr);
+          }
           return;
         }
         util.destroy(this, new SocketError("other side closed", util.getSocketInfo(this)));
@@ -6181,9 +6311,10 @@ var require_client_h1 = __commonJS({
       addListener(socket, "close", function() {
         const client2 = this[kClient];
         const parser = this[kParser];
+        clearIdleSocketValidation(this);
         if (parser) {
           if (!this[kError] && parser.statusCode && !parser.shouldKeepAlive) {
-            parser.onMessageComplete();
+            this[kError] = parser.finish() || this[kError];
           }
           this[kParser].destroy();
           this[kParser] = null;
@@ -6232,7 +6363,7 @@ var require_client_h1 = __commonJS({
           return socket.destroyed;
         },
         busy(request2) {
-          if (socket[kWriting] || socket[kReset] || socket[kBlocking]) {
+          if (socket[kWriting] || socket[kReset] || socket[kBlocking] || socket[kIdleSocketValidation] === 1) {
             return true;
           }
           if (request2) {
@@ -6250,6 +6381,23 @@ var require_client_h1 = __commonJS({
         }
       };
     }
+    function clearIdleSocketValidation(socket) {
+      if (socket[kIdleSocketValidationTimeout]) {
+        clearImmediate(socket[kIdleSocketValidationTimeout]);
+        socket[kIdleSocketValidationTimeout] = null;
+      }
+      socket[kIdleSocketValidation] = 0;
+    }
+    function scheduleIdleSocketValidation(client, socket) {
+      socket[kIdleSocketValidation] = 1;
+      socket[kIdleSocketValidationTimeout] = setImmediate(() => {
+        socket[kIdleSocketValidationTimeout] = null;
+        socket[kIdleSocketValidation] = 2;
+        if (client[kSocket] === socket && !socket.destroyed) {
+          client[kResume]();
+        }
+      });
+    }
     function resumeH1(client) {
       const socket = client[kSocket];
       if (socket && !socket.destroyed) {
@@ -6261,6 +6409,29 @@ var require_client_h1 = __commonJS({
         } else if (socket[kNoRef] && socket.ref) {
           socket.ref();
           socket[kNoRef] = false;
+        }
+        if (client[kRunning] === 0 && client[kPending] > 0 && socket[kSocketUsed]) {
+          if (socket[kIdleSocketValidation] === 0) {
+            scheduleIdleSocketValidation(client, socket);
+            socket[kParser].readMore();
+            if (socket.destroyed) {
+              return;
+            }
+            return;
+          }
+          if (socket[kIdleSocketValidation] === 1) {
+            socket[kParser].readMore();
+            if (socket.destroyed) {
+              return;
+            }
+            return;
+          }
+        }
+        if (client[kRunning] === 0) {
+          socket[kParser].readMore();
+          if (socket.destroyed) {
+            return;
+          }
         }
         if (client[kSize] === 0) {
           if (socket[kParser].timeoutType !== TIMEOUT_KEEP_ALIVE) {
@@ -6279,7 +6450,7 @@ var require_client_h1 = __commonJS({
       return method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && method !== "TRACE" && method !== "CONNECT";
     }
     function writeH1(client, request2) {
-      const { method, path: path5, host, upgrade, blocking, reset } = request2;
+      const { method, path: path6, host, upgrade, blocking, reset } = request2;
       let { body, headers, contentLength } = request2;
       const expectsPayload = method === "PUT" || method === "POST" || method === "PATCH" || method === "QUERY" || method === "PROPFIND" || method === "PROPPATCH";
       if (util.isFormDataLike(body)) {
@@ -6292,8 +6463,16 @@ var require_client_h1 = __commonJS({
         }
         body = bodyStream.stream;
         contentLength = bodyStream.length;
-      } else if (util.isBlobLike(body) && request2.contentType == null && body.type) {
-        headers.push("content-type", body.type);
+      } else if (util.isBlobLike(body) && request2.contentType == null) {
+        const contentType = body.type;
+        if (contentType) {
+          const contentTypeValue = `${contentType}`;
+          if (!util.isValidHeaderValue(contentTypeValue)) {
+            util.errorRequest(client, request2, new InvalidArgumentError("invalid content-type header"));
+            return false;
+          }
+          headers.push("content-type", contentTypeValue);
+        }
       }
       if (body && typeof body.read === "function") {
         body.read(0);
@@ -6314,11 +6493,18 @@ var require_client_h1 = __commonJS({
         process.emitWarning(new RequestContentLengthMismatchError());
       }
       const socket = client[kSocket];
-      const abort = (err) => {
-        if (request2.aborted || request2.completed) {
+      clearIdleSocketValidation(socket);
+      const abort = (error2) => {
+        if (request2.aborted) {
           return;
         }
-        util.errorRequest(client, request2, err || new RequestAbortedError());
+        if (request2.completed) {
+          if (request2.upgrade || request2.method === "CONNECT") {
+            util.destroy(socket, new InformationalError("aborted"));
+          }
+          return;
+        }
+        util.errorRequest(client, request2, error2 || new RequestAbortedError());
         util.destroy(body);
         util.destroy(socket, new InformationalError("aborted"));
       };
@@ -6345,7 +6531,7 @@ var require_client_h1 = __commonJS({
       if (blocking) {
         socket[kBlocking] = true;
       }
-      let header = `${method} ${path5} HTTP/1.1\r
+      let header = `${method} ${path6} HTTP/1.1\r
 `;
       if (typeof host === "string") {
         header += `host: ${host}\r
@@ -6532,12 +6718,12 @@ upgrade: ${upgrade}\r
           cb();
         }
       }
-      const waitForDrain = () => new Promise((resolve2, reject) => {
+      const waitForDrain = () => new Promise((resolve3, reject) => {
         assert(callback === null);
         if (socket[kError]) {
           reject(socket[kError]);
         } else {
-          callback = resolve2;
+          callback = resolve3;
         }
       });
       socket.on("close", onDrain).on("drain", onDrain);
@@ -6674,6 +6860,7 @@ var require_client_h2 = __commonJS({
   "node_modules/undici/lib/dispatcher/client-h2.js"(exports2, module2) {
     "use strict";
     var assert = require("node:assert");
+    var { errorMonitor } = require("node:events");
     var { pipeline: pipeline2 } = require("node:stream");
     var util = require_util();
     var {
@@ -6734,6 +6921,10 @@ var require_client_h2 = __commonJS({
       }
       return result;
     }
+    function parseH2ResponseHeaders(headers) {
+      const { [HTTP2_HEADER_STATUS]: _statusCode, ...realHeaders } = headers;
+      return parseH2Headers(realHeaders);
+    }
     async function connectH2(client, socket) {
       client[kSocket] = socket;
       if (!h2ExperimentalWarned) {
@@ -6771,7 +6962,6 @@ var require_client_h2 = __commonJS({
       client[kHTTP2Session] = session;
       socket[kHTTP2Session] = session;
       util.addListener(socket, "error", function(err) {
-        assert(err.code !== "ERR_TLS_CERT_ALTNAME_INVALID");
         this[kError] = err;
         this[kClient][kOnError](err);
       });
@@ -6830,7 +7020,6 @@ var require_client_h2 = __commonJS({
       }
     }
     function onHttp2SessionError(err) {
-      assert(err.code !== "ERR_TLS_CERT_ALTNAME_INVALID");
       this[kSocket][kError] = err;
       this[kClient][kOnError](err);
     }
@@ -6871,7 +7060,7 @@ var require_client_h2 = __commonJS({
     }
     function writeH2(client, request2) {
       const session = client[kHTTP2Session];
-      const { method, path: path5, host, upgrade, expectContinue, signal, headers: reqHeaders } = request2;
+      const { method, path: path6, host, upgrade, expectContinue, signal, headers: reqHeaders } = request2;
       let { body } = request2;
       if (upgrade) {
         util.errorRequest(client, request2, new Error("Upgrade not supported for H2"));
@@ -6897,16 +7086,22 @@ var require_client_h2 = __commonJS({
       const { hostname, port } = client[kUrl];
       headers[HTTP2_HEADER_AUTHORITY] = host || `${hostname}${port ? `:${port}` : ""}`;
       headers[HTTP2_HEADER_METHOD] = method;
-      const abort = (err) => {
-        if (request2.aborted || request2.completed) {
+      const abort = (error2) => {
+        if (request2.aborted) {
           return;
         }
-        err = err || new RequestAbortedError();
-        util.errorRequest(client, request2, err);
-        if (stream != null) {
-          util.destroy(stream, err);
+        if (request2.completed) {
+          if (method === "CONNECT" && stream != null) {
+            util.destroy(stream, error2 || new RequestAbortedError());
+          }
+          return;
         }
-        util.destroy(body, err);
+        error2 = error2 || new RequestAbortedError();
+        util.errorRequest(client, request2, error2);
+        if (stream != null) {
+          util.destroy(stream, error2);
+        }
+        util.destroy(body, error2);
         client[kQueue][client[kRunningIdx]++] = null;
         client[kResume]();
       };
@@ -6921,24 +7116,48 @@ var require_client_h2 = __commonJS({
       if (method === "CONNECT") {
         session.ref();
         stream = session.request(headers, { endStream: false, signal });
-        if (stream.id && !stream.pending) {
-          request2.onUpgrade(null, null, stream);
-          ++session[kOpenStreams];
-          client[kQueue][client[kRunningIdx]++] = null;
-        } else {
-          stream.once("ready", () => {
+        let upgradeResponseFinished = false;
+        const onResponse = (headers2) => {
+          upgradeResponseFinished = true;
+          stream.off(errorMonitor, onUpgradeError);
+          request2.onUpgradeResponse(Number(headers2[HTTP2_HEADER_STATUS]), headers2, parseH2ResponseHeaders);
+        };
+        const onUpgradeError = (error2) => {
+          upgradeResponseFinished = true;
+          stream.off("response", onResponse);
+          request2.onUpgradeError(error2);
+        };
+        const onReady = () => {
+          try {
             request2.onUpgrade(null, null, stream);
-            ++session[kOpenStreams];
-            client[kQueue][client[kRunningIdx]++] = null;
-          });
-        }
+          } catch (error2) {
+            stream.off("response", onResponse);
+            abort(error2);
+            return;
+          }
+          if (request2.aborted) {
+            return;
+          }
+          stream.off("error", abort);
+          stream.once(errorMonitor, onUpgradeError);
+          client[kQueue][client[kRunningIdx]++] = null;
+        };
+        stream.once("response", onResponse);
+        stream.once("error", abort);
+        ++session[kOpenStreams];
+        onReady();
         stream.once("close", () => {
+          if (!upgradeResponseFinished && request2.completed) {
+            stream.off("response", onResponse);
+            stream.off(errorMonitor, onUpgradeError);
+            request2.onUpgradeError(new InformationalError(`HTTP/2: "stream error" received - code ${stream.rstCode}`));
+          }
           session[kOpenStreams] -= 1;
           if (session[kOpenStreams] === 0) session.unref();
         });
         return true;
       }
-      headers[HTTP2_HEADER_PATH] = path5;
+      headers[HTTP2_HEADER_PATH] = path6;
       headers[HTTP2_HEADER_SCHEME] = "https";
       const expectsPayload = method === "PUT" || method === "POST" || method === "PATCH";
       if (body && typeof body.read === "function") {
@@ -7174,12 +7393,12 @@ var require_client_h2 = __commonJS({
           cb();
         }
       }
-      const waitForDrain = () => new Promise((resolve2, reject) => {
+      const waitForDrain = () => new Promise((resolve3, reject) => {
         assert(callback === null);
         if (socket[kError]) {
           reject(socket[kError]);
         } else {
-          callback = resolve2;
+          callback = resolve3;
         }
       });
       h2stream.on("close", onDrain).on("drain", onDrain);
@@ -7291,9 +7510,9 @@ var require_redirect_handler = __commonJS({
           return this.handler.onHeaders(statusCode, headers, resume, statusText);
         }
         const { origin, pathname, search } = util.parseURL(new URL(this.location, this.opts.origin && new URL(this.opts.path, this.opts.origin)));
-        const path5 = search ? `${pathname}${search}` : pathname;
+        const path6 = search ? `${pathname}${search}` : pathname;
         this.opts.headers = cleanRequestHeaders(this.opts.headers, statusCode === 303, this.opts.origin !== origin);
-        this.opts.path = path5;
+        this.opts.path = path6;
         this.opts.origin = origin;
         this.opts.maxRedirections = 0;
         this.opts.query = null;
@@ -7494,9 +7713,10 @@ var require_client = __commonJS({
         // h2
         maxConcurrentStreams,
         allowH2,
-        webSocket
+        webSocket,
+        eventSource
       } = {}) {
-        super({ webSocket });
+        super({ webSocket, eventSource });
         if (keepAlive !== void 0) {
           throw new InvalidArgumentError("unsupported keepAlive, use pipelining=0 instead");
         }
@@ -7657,16 +7877,16 @@ var require_client = __commonJS({
         return this[kNeedDrain] < 2;
       }
       async [kClose]() {
-        return new Promise((resolve2) => {
+        return new Promise((resolve3) => {
           if (this[kSize]) {
-            this[kClosedResolve] = resolve2;
+            this[kClosedResolve] = resolve3;
           } else {
-            resolve2(null);
+            resolve3(null);
           }
         });
       }
       async [kDestroy](err) {
-        return new Promise((resolve2) => {
+        return new Promise((resolve3) => {
           const requests = this[kQueue].splice(this[kPendingIdx]);
           for (let i = 0; i < requests.length; i++) {
             const request2 = requests[i];
@@ -7677,7 +7897,7 @@ var require_client = __commonJS({
               this[kClosedResolve]();
               this[kClosedResolve] = null;
             }
-            resolve2(null);
+            resolve3(null);
           };
           if (this[kHTTPContext]) {
             this[kHTTPContext].destroy(err, callback);
@@ -7728,7 +7948,7 @@ var require_client = __commonJS({
         });
       }
       try {
-        const socket = await new Promise((resolve2, reject) => {
+        const socket = await new Promise((resolve3, reject) => {
           client[kConnector]({
             host,
             hostname,
@@ -7740,7 +7960,7 @@ var require_client = __commonJS({
             if (err) {
               reject(err);
             } else {
-              resolve2(socket2);
+              resolve3(socket2);
             }
           });
         });
@@ -8076,8 +8296,8 @@ var require_pool_base = __commonJS({
         if (this[kQueue].isEmpty()) {
           await Promise.all(this[kClients].map((c) => c.close()));
         } else {
-          await new Promise((resolve2) => {
-            this[kClosedResolve] = resolve2;
+          await new Promise((resolve3) => {
+            this[kClosedResolve] = resolve3;
           });
         }
       }
@@ -8393,7 +8613,7 @@ var require_agent = __commonJS({
       return opts && opts.connections === 1 ? new Client(origin, opts) : new Pool(origin, opts);
     }
     var Agent3 = class extends DispatcherBase {
-      constructor({ factory = defaultFactory, maxRedirections = 0, connect, ...options } = {}) {
+      constructor({ factory = defaultFactory, maxRedirections = 0, connect, tls, ...options } = {}) {
         if (typeof factory !== "function") {
           throw new InvalidArgumentError("factory must be a function.");
         }
@@ -8407,8 +8627,11 @@ var require_agent = __commonJS({
         if (connect && typeof connect !== "function") {
           connect = { ...connect };
         }
+        if (tls && typeof tls !== "function") {
+          tls = { ...tls };
+        }
         this[kInterceptors] = options.interceptors?.Agent && Array.isArray(options.interceptors.Agent) ? options.interceptors.Agent : [createRedirectInterceptor({ maxRedirections })];
-        this[kOptions] = { ...util.deepClone(options), connect };
+        this[kOptions] = { ...util.deepClone(options), connect, tls };
         this[kOptions].interceptors = options.interceptors ? { ...options.interceptors } : void 0;
         this[kMaxRedirections] = maxRedirections;
         this[kFactory] = factory;
@@ -8528,10 +8751,10 @@ var require_proxy_agent = __commonJS({
         };
         const {
           origin,
-          path: path5 = "/",
+          path: path6 = "/",
           headers = {}
         } = opts;
-        opts.path = origin + path5;
+        opts.path = origin + path6;
         if (!("host" in headers) && !("Host" in headers)) {
           const { host } = new URL2(origin);
           headers.host = host;
@@ -8844,6 +9067,24 @@ var require_retry_handler = __commonJS({
       const current = Date.now();
       return new Date(retryAfter).getTime() - current;
     }
+    function validatePartialResponseContentLength(headers, range, statusCode, retryCount) {
+      const contentLength = headers["content-length"];
+      if (contentLength == null) {
+        return null;
+      }
+      if (!Number.isFinite(range.start) || !Number.isFinite(range.end)) {
+        return null;
+      }
+      const length = Number(contentLength);
+      const expectedLength = range.end - range.start + 1;
+      if (!Number.isFinite(length) || length !== expectedLength) {
+        return new RequestRetryError("Content-Length mismatch", statusCode, {
+          headers,
+          data: { count: retryCount }
+        });
+      }
+      return null;
+    }
     var RetryHandler = class _RetryHandler {
       constructor(opts, handlers) {
         const { retryOptions, ...dispatchOpts } = opts;
@@ -8897,6 +9138,7 @@ var require_retry_handler = __commonJS({
         this.end = null;
         this.etag = null;
         this.resume = null;
+        this.headersSent = false;
         this.handler.onConnect((reason) => {
           this.aborted = true;
           if (this.abort) {
@@ -8905,6 +9147,17 @@ var require_retry_handler = __commonJS({
             this.reason = reason;
           }
         });
+      }
+      checkpointResponseEnd(headers, resume) {
+        if (this.end == null && this.opts.method !== "HEAD") {
+          const contentLength = headers["content-length"];
+          this.end = contentLength != null ? Number(contentLength) - 1 : null;
+          assert(
+            this.end == null || Number.isFinite(this.end),
+            "invalid content-length"
+          );
+        }
+        this.resume = this.end != null ? resume : null;
       }
       onRequestSent() {
         if (this.handler.onRequestSent) {
@@ -8967,7 +9220,9 @@ var require_retry_handler = __commonJS({
         const headers = parseHeaders(rawHeaders);
         this.retryCount += 1;
         if (statusCode >= 300) {
-          if (this.retryOpts.statusCodes.includes(statusCode) === false) {
+          if (!this.headersSent && this.retryOpts.statusCodes.includes(statusCode) === false) {
+            this.headersSent = true;
+            this.checkpointResponseEnd(headers, resume);
             return this.handler.onHeaders(
               statusCode,
               rawHeaders,
@@ -9016,9 +9271,21 @@ var require_retry_handler = __commonJS({
             );
             return false;
           }
+          const contentLengthError = validatePartialResponseContentLength(headers, contentRange, statusCode, this.retryCount);
+          if (contentLengthError != null) {
+            this.abort(contentLengthError);
+            return false;
+          }
           const { start: start2, size, end = size - 1 } = contentRange;
-          assert(this.start === start2, "content-range mismatch");
-          assert(this.end == null || this.end === end, "content-range mismatch");
+          if (this.start !== start2 || this.end != null && this.end !== end) {
+            this.abort(
+              new RequestRetryError("Content-Range mismatch", statusCode, {
+                headers,
+                data: { count: this.retryCount }
+              })
+            );
+            return false;
+          }
           this.resume = resume;
           return true;
         }
@@ -9026,12 +9293,18 @@ var require_retry_handler = __commonJS({
           if (statusCode === 206) {
             const range = parseRangeHeader(headers["content-range"]);
             if (range == null) {
+              this.headersSent = true;
               return this.handler.onHeaders(
                 statusCode,
                 rawHeaders,
                 resume,
                 statusMessage
               );
+            }
+            const contentLengthError = validatePartialResponseContentLength(headers, range, statusCode, this.retryCount);
+            if (contentLengthError != null) {
+              this.abort(contentLengthError);
+              return false;
             }
             const { start: start2, size, end = size - 1 } = range;
             assert(
@@ -9052,6 +9325,7 @@ var require_retry_handler = __commonJS({
             "invalid content-length"
           );
           this.resume = resume;
+          this.headersSent = true;
           this.etag = headers.etag != null ? headers.etag : null;
           if (this.etag != null && this.etag.startsWith("W/")) {
             this.etag = null;
@@ -9079,7 +9353,7 @@ var require_retry_handler = __commonJS({
         return this.handler.onComplete(rawTrailers);
       }
       onError(err) {
-        if (this.aborted || isDisturbed(this.opts.body)) {
+        if (this.aborted || isDisturbed(this.opts.body) || this.headersSent && this.resume == null) {
           return this.handler.onError(err);
         }
         if (this.retryCount - this.retryCountCheckpoint > 0) {
@@ -9292,7 +9566,7 @@ var require_readable = __commonJS({
         if (this._readableState.closeEmitted) {
           return null;
         }
-        return await new Promise((resolve2, reject) => {
+        return await new Promise((resolve3, reject) => {
           if (this[kContentLength] > limit) {
             this.destroy(new AbortError());
           }
@@ -9305,7 +9579,7 @@ var require_readable = __commonJS({
             if (signal?.aborted) {
               reject(signal.reason ?? new AbortError());
             } else {
-              resolve2(null);
+              resolve3(null);
             }
           }).on("error", noop3).on("data", function(chunk) {
             limit -= chunk.length;
@@ -9324,7 +9598,7 @@ var require_readable = __commonJS({
     }
     async function consume(stream, type) {
       assert(!stream[kConsume]);
-      return new Promise((resolve2, reject) => {
+      return new Promise((resolve3, reject) => {
         if (isUnusable(stream)) {
           const rState = stream._readableState;
           if (rState.destroyed && rState.closeEmitted === false) {
@@ -9341,7 +9615,7 @@ var require_readable = __commonJS({
             stream[kConsume] = {
               type,
               stream,
-              resolve: resolve2,
+              resolve: resolve3,
               reject,
               length: 0,
               body: []
@@ -9411,18 +9685,18 @@ var require_readable = __commonJS({
       return buffer;
     }
     function consumeEnd(consume2) {
-      const { type, body, resolve: resolve2, stream, length } = consume2;
+      const { type, body, resolve: resolve3, stream, length } = consume2;
       try {
         if (type === "text") {
-          resolve2(chunksDecode(body, length));
+          resolve3(chunksDecode(body, length));
         } else if (type === "json") {
-          resolve2(JSON.parse(chunksDecode(body, length)));
+          resolve3(JSON.parse(chunksDecode(body, length)));
         } else if (type === "arrayBuffer") {
-          resolve2(chunksConcat(body, length).buffer);
+          resolve3(chunksConcat(body, length).buffer);
         } else if (type === "blob") {
-          resolve2(new Blob(body, { type: stream[kContentType] }));
+          resolve3(new Blob(body, { type: stream[kContentType] }));
         } else if (type === "bytes") {
-          resolve2(chunksConcat(body, length));
+          resolve3(chunksConcat(body, length));
         }
         consumeFinish(consume2);
       } catch (err) {
@@ -9679,9 +9953,9 @@ var require_api_request = __commonJS({
     };
     function request2(opts, callback) {
       if (callback === void 0) {
-        return new Promise((resolve2, reject) => {
+        return new Promise((resolve3, reject) => {
           request2.call(this, opts, (err, data) => {
-            return err ? reject(err) : resolve2(data);
+            return err ? reject(err) : resolve3(data);
           });
         });
       }
@@ -9904,9 +10178,9 @@ var require_api_stream = __commonJS({
     };
     function stream(opts, factory, callback) {
       if (callback === void 0) {
-        return new Promise((resolve2, reject) => {
+        return new Promise((resolve3, reject) => {
           stream.call(this, opts, factory, (err, data) => {
-            return err ? reject(err) : resolve2(data);
+            return err ? reject(err) : resolve3(data);
           });
         });
       }
@@ -10191,9 +10465,9 @@ var require_api_upgrade = __commonJS({
     };
     function upgrade(opts, callback) {
       if (callback === void 0) {
-        return new Promise((resolve2, reject) => {
+        return new Promise((resolve3, reject) => {
           upgrade.call(this, opts, (err, data) => {
-            return err ? reject(err) : resolve2(data);
+            return err ? reject(err) : resolve3(data);
           });
         });
       }
@@ -10285,9 +10559,9 @@ var require_api_connect = __commonJS({
     };
     function connect(opts, callback) {
       if (callback === void 0) {
-        return new Promise((resolve2, reject) => {
+        return new Promise((resolve3, reject) => {
           connect.call(this, opts, (err, data) => {
-            return err ? reject(err) : resolve2(data);
+            return err ? reject(err) : resolve3(data);
           });
         });
       }
@@ -10452,20 +10726,20 @@ var require_mock_utils = __commonJS({
       }
       return true;
     }
-    function safeUrl(path5) {
-      if (typeof path5 !== "string") {
-        return path5;
+    function safeUrl(path6) {
+      if (typeof path6 !== "string") {
+        return path6;
       }
-      const pathSegments = path5.split("?");
+      const pathSegments = path6.split("?");
       if (pathSegments.length !== 2) {
-        return path5;
+        return path6;
       }
       const qp = new URLSearchParams(pathSegments.pop());
       qp.sort();
       return [...pathSegments, qp.toString()].join("?");
     }
-    function matchKey(mockDispatch2, { path: path5, method, body, headers }) {
-      const pathMatch = matchValue(mockDispatch2.path, path5);
+    function matchKey(mockDispatch2, { path: path6, method, body, headers }) {
+      const pathMatch = matchValue(mockDispatch2.path, path6);
       const methodMatch = matchValue(mockDispatch2.method, method);
       const bodyMatch = typeof mockDispatch2.body !== "undefined" ? matchValue(mockDispatch2.body, body) : true;
       const headersMatch = matchHeaders(mockDispatch2, headers);
@@ -10487,7 +10761,7 @@ var require_mock_utils = __commonJS({
     function getMockDispatch(mockDispatches, key) {
       const basePath = key.query ? buildURL(key.path, key.query) : key.path;
       const resolvedPath = typeof basePath === "string" ? safeUrl(basePath) : basePath;
-      let matchedMockDispatches = mockDispatches.filter(({ consumed }) => !consumed).filter(({ path: path5 }) => matchValue(safeUrl(path5), resolvedPath));
+      let matchedMockDispatches = mockDispatches.filter(({ consumed }) => !consumed).filter(({ path: path6 }) => matchValue(safeUrl(path6), resolvedPath));
       if (matchedMockDispatches.length === 0) {
         throw new MockNotMatchedError(`Mock dispatch not matched for path '${resolvedPath}'`);
       }
@@ -10525,9 +10799,9 @@ var require_mock_utils = __commonJS({
       }
     }
     function buildKey(opts) {
-      const { path: path5, method, body, headers, query } = opts;
+      const { path: path6, method, body, headers, query } = opts;
       return {
-        path: path5,
+        path: path6,
         method,
         body,
         headers,
@@ -10990,10 +11264,10 @@ var require_pending_interceptors_formatter = __commonJS({
       }
       format(pendingInterceptors) {
         const withPrettyHeaders = pendingInterceptors.map(
-          ({ method, path: path5, data: { statusCode }, persist, times, timesInvoked, origin }) => ({
+          ({ method, path: path6, data: { statusCode }, persist, times, timesInvoked, origin }) => ({
             Method: method,
             Origin: origin,
-            Path: path5,
+            Path: path6,
             "Status code": statusCode,
             Persistent: persist ? PERSISTENT : NOT_PERSISTENT,
             Invocations: timesInvoked,
@@ -11360,7 +11634,7 @@ var require_dump = __commonJS({
 var require_dns = __commonJS({
   "node_modules/undici/lib/interceptor/dns.js"(exports2, module2) {
     "use strict";
-    var { isIP } = require("node:net");
+    var { isIP: isIP2 } = require("node:net");
     var { lookup } = require("node:dns");
     var DecoratorHandler = require_decorator_handler();
     var { InvalidArgumentError, InformationalError } = require_errors();
@@ -11615,7 +11889,7 @@ var require_dns = __commonJS({
       return (dispatch) => {
         return function dnsInterceptor(origDispatchOpts, handler2) {
           const origin = origDispatchOpts.origin.constructor === URL ? origDispatchOpts.origin : new URL(origDispatchOpts.origin);
-          if (isIP(origin.hostname) !== 0) {
+          if (isIP2(origin.hostname) !== 0) {
             return dispatch(origDispatchOpts, handler2);
           }
           instance.runLookup(origin, origDispatchOpts, (err, newOrigin) => {
@@ -14085,8 +14359,9 @@ var require_fetch = __commonJS({
         }
       );
       response.body = { stream, source: null, length: null };
-      fetchParams.controller.onAborted = onAborted;
-      fetchParams.controller.on("terminated", onAborted);
+      if (!fetchParams.controller.resume) {
+        fetchParams.controller.on("terminated", onAborted);
+      }
       fetchParams.controller.resume = async () => {
         while (true) {
           let bytes;
@@ -14149,7 +14424,7 @@ var require_fetch = __commonJS({
       function dispatch({ body }) {
         const url = requestCurrentURL(request2);
         const agent = fetchParams.controller.dispatcher;
-        return new Promise((resolve2, reject) => agent.dispatch(
+        return new Promise((resolve3, reject) => agent.dispatch(
           {
             path: url.pathname + url.search,
             origin: url.origin,
@@ -14186,7 +14461,6 @@ var require_fetch = __commonJS({
                 headersList.append(bufferToLowerCasedHeaderName(rawHeaders[i]), rawHeaders[i + 1].toString("latin1"), true);
               }
               location = headersList.get("location", true);
-              this.body = new Readable({ read: resume });
               const decoders = [];
               const willFollow = location && request2.redirect === "follow" && redirectStatusSet.has(status);
               if (request2.method !== "HEAD" && request2.method !== "CONNECT" && !nullBodyStatus.includes(status) && !willFollow) {
@@ -14194,7 +14468,7 @@ var require_fetch = __commonJS({
                 const codings = contentEncoding ? contentEncoding.toLowerCase().split(",") : [];
                 const maxContentEncodings = 5;
                 if (codings.length > maxContentEncodings) {
-                  reject(new Error(`too many content-encodings in response: ${codings.length}, maximum allowed is ${maxContentEncodings}`));
+                  this.abort(new Error(`too many content-encodings in response: ${codings.length}, maximum allowed is ${maxContentEncodings}`));
                   return true;
                 }
                 for (let i = codings.length - 1; i >= 0; --i) {
@@ -14224,8 +14498,9 @@ var require_fetch = __commonJS({
                   }
                 }
               }
+              this.body = new Readable({ read: resume });
               const onError = this.onError.bind(this);
-              resolve2({
+              resolve3({
                 status,
                 statusText,
                 headersList,
@@ -14249,9 +14524,6 @@ var require_fetch = __commonJS({
               if (this.abort) {
                 fetchParams.controller.off("terminated", this.abort);
               }
-              if (fetchParams.controller.onAborted) {
-                fetchParams.controller.off("terminated", fetchParams.controller.onAborted);
-              }
               fetchParams.controller.ended = true;
               this.body.push(null);
             },
@@ -14271,7 +14543,7 @@ var require_fetch = __commonJS({
               for (let i = 0; i < rawHeaders.length; i += 2) {
                 headersList.append(bufferToLowerCasedHeaderName(rawHeaders[i]), rawHeaders[i + 1].toString("latin1"), true);
               }
-              resolve2({
+              resolve3({
                 status,
                 statusText: STATUS_CODES[status],
                 headersList,
@@ -15874,18 +16146,52 @@ var require_util6 = __commonJS({
         }
       }
     }
-    function validateCookiePath(path5) {
-      for (let i = 0; i < path5.length; ++i) {
-        const code = path5.charCodeAt(i);
+    function validateCookiePath(path6) {
+      for (let i = 0; i < path6.length; ++i) {
+        const code = path6.charCodeAt(i);
         if (code < 32 || // exclude CTLs (0-31)
-        code === 127 || // DEL
+        code > 126 || // exclude DEL and non-ascii
         code === 59) {
           throw new Error("Invalid cookie path");
         }
       }
     }
+    function isLetterOrDigit(code) {
+      return code >= 48 && code <= 57 || // 0-9
+      code >= 65 && code <= 90 || // A-Z
+      code >= 97 && code <= 122;
+    }
     function validateCookieDomain(domain) {
-      if (domain.startsWith("-") || domain.endsWith(".") || domain.endsWith("-")) {
+      if (domain === " ") {
+        return;
+      }
+      if (domain.length > 255) {
+        throw new Error("Invalid cookie domain");
+      }
+      let labelLength = 0;
+      for (let i = 0; i < domain.length; ++i) {
+        const code = domain.charCodeAt(i);
+        if (code === 46) {
+          if (labelLength === 0) {
+            throw new Error("Invalid cookie domain");
+          }
+          if (domain.charCodeAt(i - 1) === 45) {
+            throw new Error("Invalid cookie domain");
+          }
+          labelLength = 0;
+          continue;
+        }
+        if (labelLength === 0 && !isLetterOrDigit(code)) {
+          throw new Error("Invalid cookie domain");
+        }
+        if (!isLetterOrDigit(code) && code !== 45) {
+          throw new Error("Invalid cookie domain");
+        }
+        if (++labelLength > 63) {
+          throw new Error("Invalid cookie domain");
+        }
+      }
+      if (labelLength === 0 || domain.charCodeAt(domain.length - 1) === 45) {
         throw new Error("Invalid cookie domain");
       }
     }
@@ -15968,7 +16274,11 @@ var require_util6 = __commonJS({
           throw new Error("Invalid unparsed");
         }
         const [key, ...value] = part.split("=");
-        out.push(`${key.trim()}=${value.join("=")}`);
+        const trimmedKey = key.trim();
+        const joinedValue = value.join("=");
+        validateCookieName(trimmedKey);
+        validateCookieValue(joinedValue);
+        out.push(`${trimmedKey}=${joinedValue}`);
       }
       return out.join("; ");
     }
@@ -16098,18 +16408,14 @@ var require_parse = __commonJS({
       } else if (attributeNameLowercase === "httponly") {
         cookieAttributeList.httpOnly = true;
       } else if (attributeNameLowercase === "samesite") {
-        let enforcement = "Default";
         const attributeValueLowercase = attributeValue.toLowerCase();
-        if (attributeValueLowercase.includes("none")) {
-          enforcement = "None";
+        if (attributeValueLowercase === "none") {
+          cookieAttributeList.sameSite = "None";
+        } else if (attributeValueLowercase === "strict") {
+          cookieAttributeList.sameSite = "Strict";
+        } else if (attributeValueLowercase === "lax") {
+          cookieAttributeList.sameSite = "Lax";
         }
-        if (attributeValueLowercase.includes("strict")) {
-          enforcement = "Strict";
-        }
-        if (attributeValueLowercase.includes("lax")) {
-          enforcement = "Lax";
-        }
-        cookieAttributeList.sameSite = enforcement;
       } else {
         cookieAttributeList.unparsed ??= [];
         cookieAttributeList.unparsed.push(`${attributeName}=${attributeValue}`);
@@ -16931,7 +17237,7 @@ var require_connection = __commonJS({
           const secProtocol = response.headersList.get("Sec-WebSocket-Protocol");
           if (secProtocol !== null) {
             const requestProtocols = getDecodeSplit("sec-websocket-protocol", request2.headersList);
-            if (!requestProtocols.includes(secProtocol)) {
+            if (requestProtocols === null || !requestProtocols.includes(secProtocol)) {
               failWebsocketConnection(ws, "Protocol was not set in the opening handshake.");
               return;
             }
@@ -17079,6 +17385,7 @@ var require_permessage_deflate = __commonJS({
             if (this.#maxPayloadSize > 0 && this.#inflate[kLength] > this.#maxPayloadSize) {
               callback(new MessageSizeExceededError());
               this.#inflate.removeAllListeners();
+              this.#inflate.destroy();
               this.#inflate = null;
               return;
             }
@@ -17131,6 +17438,10 @@ var require_receiver = __commonJS({
     var { closeWebSocketConnection } = require_connection();
     var { PerMessageDeflate } = require_permessage_deflate();
     var { MessageSizeExceededError } = require_errors();
+    function failWebsocketConnectionWithCode(ws, code, reason) {
+      closeWebSocketConnection(ws, code, reason, Buffer.byteLength(reason));
+      failWebsocketConnection(ws, reason);
+    }
     var ByteParser = class extends Writable {
       #buffers = [];
       #fragmentsBytes = 0;
@@ -17142,16 +17453,19 @@ var require_receiver = __commonJS({
       /** @type {Map<string, PerMessageDeflate>} */
       #extensions;
       /** @type {number} */
+      #maxFragments;
+      /** @type {number} */
       #maxPayloadSize;
       /**
        * @param {import('./websocket').WebSocket} ws
        * @param {Map<string, string>|null} extensions
-       * @param {{ maxPayloadSize?: number }} [options]
+       * @param {{ maxFragments?: number, maxPayloadSize?: number }} [options]
        */
       constructor(ws, extensions, options = {}) {
         super();
         this.ws = ws;
         this.#extensions = extensions == null ? /* @__PURE__ */ new Map() : extensions;
+        this.#maxFragments = options.maxFragments ?? 0;
         this.#maxPayloadSize = options.maxPayloadSize ?? 0;
         if (this.#extensions.has("permessage-deflate")) {
           this.#extensions.set("permessage-deflate", new PerMessageDeflate(extensions, options));
@@ -17168,8 +17482,8 @@ var require_receiver = __commonJS({
         this.run(callback);
       }
       #validatePayloadLength() {
-        if (this.#maxPayloadSize > 0 && !isControlFrame(this.#info.opcode) && this.#info.payloadLength > this.#maxPayloadSize) {
-          failWebsocketConnection(this.ws, "Payload size exceeds maximum allowed size");
+        if (this.#maxPayloadSize > 0 && !isControlFrame(this.#info.opcode) && this.#info.payloadLength + this.#fragmentsBytes > this.#maxPayloadSize) {
+          failWebsocketConnectionWithCode(this.ws, 1009, "Payload size exceeds maximum allowed size");
           return false;
         }
         return true;
@@ -17283,11 +17597,23 @@ var require_receiver = __commonJS({
             if (isControlFrame(this.#info.opcode)) {
               this.#loop = this.parseControlFrame(body);
               this.#state = parserStates.INFO;
+              const socket = this.ws[kResponse].socket;
+              if (this.#loop && socket.writableNeedDrain) {
+                this.#loop = false;
+                socket.once("drain", () => {
+                  if (this.destroyed) return;
+                  this.#loop = true;
+                  this.run(callback);
+                });
+                return;
+              }
             } else {
               if (!this.#info.compressed) {
-                this.writeFragments(body);
+                if (!this.writeFragments(body)) {
+                  return;
+                }
                 if (this.#maxPayloadSize > 0 && this.#fragmentsBytes > this.#maxPayloadSize) {
-                  failWebsocketConnection(this.ws, new MessageSizeExceededError().message);
+                  failWebsocketConnectionWithCode(this.ws, 1009, new MessageSizeExceededError().message);
                   return;
                 }
                 if (!this.#info.fragmented && this.#info.fin) {
@@ -17300,12 +17626,15 @@ var require_receiver = __commonJS({
                   this.#info.fin,
                   (error2, data) => {
                     if (error2) {
-                      failWebsocketConnection(this.ws, error2.message);
+                      const code = error2 instanceof MessageSizeExceededError ? 1009 : 1007;
+                      failWebsocketConnectionWithCode(this.ws, code, error2.message);
                       return;
                     }
-                    this.writeFragments(data);
+                    if (!this.writeFragments(data)) {
+                      return;
+                    }
                     if (this.#maxPayloadSize > 0 && this.#fragmentsBytes > this.#maxPayloadSize) {
-                      failWebsocketConnection(this.ws, new MessageSizeExceededError().message);
+                      failWebsocketConnectionWithCode(this.ws, 1009, new MessageSizeExceededError().message);
                       return;
                     }
                     if (!this.#info.fin) {
@@ -17363,8 +17692,13 @@ var require_receiver = __commonJS({
         return buffer;
       }
       writeFragments(fragment) {
+        if (this.#maxFragments > 0 && this.#fragments.length === this.#maxFragments) {
+          failWebsocketConnectionWithCode(this.ws, 1008, "Too many message fragments");
+          return false;
+        }
         this.#fragmentsBytes += fragment.length;
         this.#fragments.push(fragment);
+        return true;
       }
       consumeFragments() {
         const fragments = this.#fragments;
@@ -17814,8 +18148,11 @@ var require_websocket = __commonJS({
        */
       #onConnectionEstablished(response, parsedExtensions) {
         this[kResponse] = response;
-        const maxPayloadSize = this[kController]?.dispatcher?.webSocketOptions?.maxPayloadSize;
+        const webSocketOptions = this[kController]?.dispatcher?.webSocketOptions;
+        const maxFragments = webSocketOptions?.maxFragments;
+        const maxPayloadSize = webSocketOptions?.maxPayloadSize;
         const parser = new ByteParser(this, parsedExtensions, {
+          maxFragments,
           maxPayloadSize
         });
         parser.on("drain", onParserDrain);
@@ -17947,8 +18284,8 @@ var require_util8 = __commonJS({
       return true;
     }
     function delay(ms) {
-      return new Promise((resolve2) => {
-        setTimeout(resolve2, ms).unref();
+      return new Promise((resolve3) => {
+        setTimeout(resolve3, ms).unref();
       });
     }
     module2.exports = {
@@ -17963,6 +18300,7 @@ var require_util8 = __commonJS({
 var require_eventsource_stream = __commonJS({
   "node_modules/undici/lib/web/eventsource/eventsource-stream.js"(exports2, module2) {
     "use strict";
+    var buffer = require("node:buffer");
     var { Transform } = require("node:stream");
     var { isASCIINumber, isValidLastEventId } = require_util8();
     var BOM = [239, 187, 191];
@@ -17970,6 +18308,49 @@ var require_eventsource_stream = __commonJS({
     var CR = 13;
     var COLON = 58;
     var SPACE = 32;
+    var defaultMaxEventSize = buffer.kStringMaxLength;
+    var DATA = Buffer.from("data");
+    var EVENT = Buffer.from("event");
+    var ID = Buffer.from("id");
+    var RETRY = Buffer.from("retry");
+    var minParserItems = 1024;
+    var maxParserItems = 131072;
+    var bytesPerParserItem = 128;
+    function isASCIINumberBytes(buffer2, start2) {
+      if (start2 >= buffer2.length) {
+        return false;
+      }
+      for (let i = start2; i < buffer2.length; i++) {
+        if (buffer2[i] < 48 || buffer2[i] > 57) {
+          return false;
+        }
+      }
+      return true;
+    }
+    function isValidLastEventIdBytes(buffer2, start2) {
+      for (let i = start2; i < buffer2.length; i++) {
+        if (buffer2[i] === 0) {
+          return false;
+        }
+      }
+      return true;
+    }
+    function isFieldName(line, length, field) {
+      if (length !== field.length) {
+        return false;
+      }
+      for (let i = 0; i < length; i++) {
+        if (line[i] !== field[i]) {
+          return false;
+        }
+      }
+      return true;
+    }
+    function createMaxEventSizeExceededError() {
+      const error2 = new Error("EventSource message size exceeded");
+      error2.aborted = false;
+      return error2;
+    }
     var EventSourceStream = class extends Transform {
       /**
        * @type {eventSourceSettings}
@@ -17989,10 +18370,20 @@ var require_eventsource_stream = __commonJS({
        */
       eventEndCheck = false;
       /**
-       * @type {Buffer}
+       * @type {Buffer[]}
        */
-      buffer = null;
+      chunks = [];
+      chunkIndex = 0;
       pos = 0;
+      lineChunkIndex = 0;
+      linePos = 0;
+      lineLength = 0;
+      eventSize = 0;
+      eventFieldSizes = { data: 0, event: 0, id: 0, retry: 0 };
+      dataLineCount = 0;
+      maxEventSize;
+      maxDataLines;
+      maxBufferedChunks;
       event = {
         data: void 0,
         event: void 0,
@@ -18001,6 +18392,7 @@ var require_eventsource_stream = __commonJS({
       };
       /**
        * @param {object} options
+       * @param {number} [options.maxEventSize]
        * @param {eventSourceSettings} options.eventSourceSettings
        * @param {Function} [options.push]
        */
@@ -18008,6 +18400,10 @@ var require_eventsource_stream = __commonJS({
         options.readableObjectMode = true;
         super(options);
         this.state = options.eventSourceSettings || {};
+        this.maxEventSize = options.maxEventSize ?? defaultMaxEventSize;
+        const parserItemLimit = this.maxEventSize > 0 ? Math.min(maxParserItems, Math.max(minParserItems, Math.floor(this.maxEventSize / bytesPerParserItem))) : 0;
+        this.maxDataLines = parserItemLimit;
+        this.maxBufferedChunks = parserItemLimit;
         if (options.push) {
           this.push = options.push;
         }
@@ -18023,63 +18419,34 @@ var require_eventsource_stream = __commonJS({
           callback();
           return;
         }
-        if (this.buffer) {
-          this.buffer = Buffer.concat([this.buffer, chunk]);
-        } else {
-          this.buffer = chunk;
+        if (this.maxEventSize > 0 && this.chunks.length >= this.maxBufferedChunks && chunk[0] !== LF && chunk[0] !== CR) {
+          callback(createMaxEventSizeExceededError());
+          return;
         }
+        this.chunks.push(chunk);
         if (this.checkBOM) {
-          switch (this.buffer.length) {
-            case 1:
-              if (this.buffer[0] === BOM[0]) {
-                callback();
-                return;
-              }
-              this.checkBOM = false;
-              callback();
-              return;
-            case 2:
-              if (this.buffer[0] === BOM[0] && this.buffer[1] === BOM[1]) {
-                callback();
-                return;
-              }
-              this.checkBOM = false;
-              break;
-            case 3:
-              if (this.buffer[0] === BOM[0] && this.buffer[1] === BOM[1] && this.buffer[2] === BOM[2]) {
-                this.buffer = Buffer.alloc(0);
-                this.checkBOM = false;
-                callback();
-                return;
-              }
-              this.checkBOM = false;
-              break;
-            default:
-              if (this.buffer[0] === BOM[0] && this.buffer[1] === BOM[1] && this.buffer[2] === BOM[2]) {
-                this.buffer = this.buffer.subarray(3);
-              }
-              this.checkBOM = false;
-              break;
+          if (this.handleBOM()) {
+            callback();
+            return;
           }
         }
-        while (this.pos < this.buffer.length) {
+        while (this.hasCurrentByte()) {
+          const byte = this.currentByte();
           if (this.eventEndCheck) {
             if (this.crlfCheck) {
-              if (this.buffer[this.pos] === LF) {
-                this.buffer = this.buffer.subarray(this.pos + 1);
-                this.pos = 0;
+              if (byte === LF) {
                 this.crlfCheck = false;
+                this.consumeCurrentByte();
                 continue;
               }
               this.crlfCheck = false;
             }
-            if (this.buffer[this.pos] === LF || this.buffer[this.pos] === CR) {
-              if (this.buffer[this.pos] === CR) {
+            if (byte === LF || byte === CR) {
+              if (byte === CR) {
                 this.crlfCheck = true;
               }
-              this.buffer = this.buffer.subarray(this.pos + 1);
-              this.pos = 0;
-              if (this.event.data !== void 0 || this.event.event || this.event.id || this.event.retry) {
+              this.consumeCurrentByte();
+              if (this.hasPendingEvent()) {
                 this.processEvent(this.event);
               }
               this.clearEvent();
@@ -18088,23 +18455,36 @@ var require_eventsource_stream = __commonJS({
             this.eventEndCheck = false;
             continue;
           }
-          if (this.buffer[this.pos] === LF || this.buffer[this.pos] === CR) {
-            if (this.buffer[this.pos] === CR) {
+          if (byte === LF || byte === CR) {
+            if (byte === CR) {
               this.crlfCheck = true;
             }
-            this.parseLine(this.buffer.subarray(0, this.pos), this.event);
-            this.buffer = this.buffer.subarray(this.pos + 1);
-            this.pos = 0;
+            try {
+              this.parseLine(this.readLine(), this.event);
+            } catch (error2) {
+              callback(error2);
+              return;
+            }
+            this.consumeCurrentByte();
             this.eventEndCheck = true;
             continue;
           }
-          this.pos++;
+          if (this.maxEventSize > 0 && ++this.lineLength > this.maxEventSize + 7) {
+            callback(createMaxEventSizeExceededError());
+            return;
+          }
+          this.advanceCursor();
         }
         callback();
       }
+      _destroy(error2, callback) {
+        this.chunks.length = 0;
+        this.clearEvent();
+        super._destroy(error2, callback);
+      }
       /**
        * @param {Buffer} line
-       * @param {EventStreamEvent} event
+       * @param {EventSourceStreamEvent} event
        */
       parseLine(line, event) {
         if (line.length === 0) {
@@ -18114,44 +18494,60 @@ var require_eventsource_stream = __commonJS({
         if (colonPosition === 0) {
           return;
         }
-        let field = "";
-        let value = "";
+        let fieldLength = line.length;
+        let valueStart = line.length;
         if (colonPosition !== -1) {
-          field = line.subarray(0, colonPosition).toString("utf8");
-          let valueStart = colonPosition + 1;
+          fieldLength = colonPosition;
+          valueStart = colonPosition + 1;
           if (line[valueStart] === SPACE) {
             ++valueStart;
           }
-          value = line.subarray(valueStart).toString("utf8");
-        } else {
-          field = line.toString("utf8");
-          value = "";
         }
-        switch (field) {
-          case "data":
-            if (event[field] === void 0) {
-              event[field] = value;
-            } else {
-              event[field] += `
+        if (isFieldName(line, fieldLength, DATA)) {
+          if (this.maxEventSize > 0 && this.dataLineCount >= this.maxDataLines) {
+            throw createMaxEventSizeExceededError();
+          }
+          const valueBytes = line.length - valueStart;
+          const dataSize = this.eventFieldSizes.data + (event.data === void 0 ? 0 : 1) + valueBytes;
+          this.setEventFieldSize("data", dataSize);
+          const value = line.toString("utf8", valueStart);
+          if (event.data === void 0) {
+            event.data = value;
+          } else {
+            event.data += `
 ${value}`;
-            }
-            break;
-          case "retry":
-            if (isASCIINumber(value)) {
-              event[field] = value;
-            }
-            break;
-          case "id":
-            if (isValidLastEventId(value)) {
-              event[field] = value;
-            }
-            break;
-          case "event":
-            if (value.length > 0) {
-              event[field] = value;
-            }
-            break;
+          }
+          this.dataLineCount++;
+          return;
         }
+        if (isFieldName(line, fieldLength, RETRY)) {
+          if (isASCIINumberBytes(line, valueStart)) {
+            this.setEventFieldSize("retry", line.length - valueStart);
+            event.retry = line.toString("utf8", valueStart);
+          }
+          return;
+        }
+        if (isFieldName(line, fieldLength, ID)) {
+          if (isValidLastEventIdBytes(line, valueStart)) {
+            this.setEventFieldSize("id", line.length - valueStart);
+            event.id = line.toString("utf8", valueStart);
+          }
+          return;
+        }
+        if (isFieldName(line, fieldLength, EVENT)) {
+          if (valueStart < line.length) {
+            this.setEventFieldSize("event", line.length - valueStart);
+            event.event = line.toString("utf8", valueStart);
+          }
+        }
+      }
+      setEventFieldSize(field, size) {
+        const eventSize = this.eventSize - this.eventFieldSizes[field] + size;
+        if (this.maxEventSize > 0 && eventSize > this.maxEventSize) {
+          throw createMaxEventSizeExceededError();
+        }
+        this.eventSize = eventSize;
+        this.eventFieldSizes[field] = size;
       }
       /**
        * @param {EventSourceStreamEvent} event
@@ -18175,12 +18571,128 @@ ${value}`;
         }
       }
       clearEvent() {
-        this.event = {
-          data: void 0,
-          event: void 0,
-          id: void 0,
-          retry: void 0
-        };
+        this.event.data = void 0;
+        this.event.event = void 0;
+        this.event.id = void 0;
+        this.event.retry = void 0;
+        this.eventSize = 0;
+        this.dataLineCount = 0;
+        this.eventFieldSizes.data = 0;
+        this.eventFieldSizes.event = 0;
+        this.eventFieldSizes.id = 0;
+        this.eventFieldSizes.retry = 0;
+      }
+      hasPendingEvent() {
+        return this.event.data !== void 0 || this.event.event !== void 0 || this.event.id !== void 0 || this.event.retry !== void 0;
+      }
+      hasCurrentByte() {
+        return this.chunkIndex < this.chunks.length && this.pos < this.chunks[this.chunkIndex].length;
+      }
+      currentByte() {
+        return this.chunks[this.chunkIndex][this.pos];
+      }
+      consumeCurrentByte() {
+        this.advanceCursor();
+        this.syncLineStartToCursor();
+      }
+      advanceCursor() {
+        this.pos++;
+        while (this.chunkIndex < this.chunks.length && this.pos >= this.chunks[this.chunkIndex].length) {
+          this.chunkIndex++;
+          this.pos = 0;
+        }
+      }
+      syncLineStartToCursor() {
+        this.lineChunkIndex = this.chunkIndex;
+        this.linePos = this.pos;
+        this.lineLength = 0;
+        this.dropConsumedChunks();
+      }
+      dropConsumedChunks() {
+        if (this.lineChunkIndex > 0) {
+          const consumed = this.lineChunkIndex;
+          this.chunks.splice(0, consumed);
+          this.lineChunkIndex = 0;
+          this.chunkIndex -= consumed;
+        }
+        if (this.chunkIndex === this.chunks.length) {
+          this.chunks.length = 0;
+          this.chunkIndex = 0;
+          this.pos = 0;
+          this.lineChunkIndex = 0;
+          this.linePos = 0;
+        }
+      }
+      readLine() {
+        if (this.lineChunkIndex === this.chunkIndex) {
+          return this.chunks[this.chunkIndex].subarray(this.linePos, this.pos);
+        }
+        const chunks = [];
+        let length = 0;
+        for (let i = this.lineChunkIndex; i <= this.chunkIndex; i++) {
+          const chunk = this.chunks[i];
+          const start2 = i === this.lineChunkIndex ? this.linePos : 0;
+          const end = i === this.chunkIndex ? this.pos : chunk.length;
+          const slice = chunk.subarray(start2, end);
+          length += slice.length;
+          chunks.push(slice);
+        }
+        return Buffer.concat(chunks, length);
+      }
+      peekBufferedByte(offset) {
+        let chunkIndex = this.lineChunkIndex;
+        let pos = this.linePos;
+        while (chunkIndex < this.chunks.length) {
+          const chunk = this.chunks[chunkIndex];
+          const remaining = chunk.length - pos;
+          if (offset < remaining) {
+            return chunk[pos + offset];
+          }
+          offset -= remaining;
+          chunkIndex++;
+          pos = 0;
+        }
+      }
+      discardLeadingBytes(count) {
+        while (count > 0 && this.lineChunkIndex < this.chunks.length) {
+          const chunk = this.chunks[this.lineChunkIndex];
+          const remaining = chunk.length - this.linePos;
+          if (count < remaining) {
+            this.linePos += count;
+            count = 0;
+          } else {
+            count -= remaining;
+            this.lineChunkIndex++;
+            this.linePos = 0;
+          }
+        }
+        this.chunkIndex = this.lineChunkIndex;
+        this.pos = this.linePos;
+        this.dropConsumedChunks();
+      }
+      handleBOM() {
+        const first = this.peekBufferedByte(0);
+        const second = this.peekBufferedByte(1);
+        const third = this.peekBufferedByte(2);
+        if (second === void 0) {
+          if (first === BOM[0]) {
+            return true;
+          }
+          this.checkBOM = false;
+          return true;
+        }
+        if (third === void 0) {
+          if (first === BOM[0] && second === BOM[1]) {
+            return true;
+          }
+          this.checkBOM = false;
+          return false;
+        }
+        if (first === BOM[0] && second === BOM[1] && third === BOM[2]) {
+          this.discardLeadingBytes(3);
+        }
+        this.checkBOM = false;
+        return !this.hasCurrentByte();
       }
     };
     module2.exports = {
@@ -18204,6 +18716,7 @@ var require_eventsource = __commonJS({
     var { delay } = require_util8();
     var { kEnumerableProperty } = require_util();
     var { environmentSettingsObject } = require_util2();
+    var { getGlobalDispatcher } = require_global2();
     var experimentalWarned = false;
     var defaultReconnectionTime = 3e3;
     var CONNECTING = 0;
@@ -18344,6 +18857,7 @@ var require_eventsource = __commonJS({
           this.#state.origin = response.urlList[response.urlList.length - 1].origin;
           const eventSourceStream = new EventSourceStream({
             eventSourceSettings: this.#state,
+            maxEventSize: this.#dispatcher.eventSourceOptions?.maxEventSize,
             push: (event) => {
               this.dispatchEvent(createFastMessageEvent(
                 event.type,
@@ -18476,7 +18990,8 @@ var require_eventsource = __commonJS({
       {
         key: "dispatcher",
         // undici only
-        converter: webidl.converters.any
+        converter: webidl.converters.any,
+        defaultValue: () => getGlobalDispatcher()
       }
     ]);
     module2.exports = {
@@ -18553,11 +19068,11 @@ var require_undici = __commonJS({
           if (typeof opts.path !== "string") {
             throw new InvalidArgumentError("invalid opts.path");
           }
-          let path5 = opts.path;
+          let path6 = opts.path;
           if (!opts.path.startsWith("/")) {
-            path5 = `/${path5}`;
+            path6 = `/${path6}`;
           }
-          url = new URL(util.parseOrigin(url).origin + path5);
+          url = new URL(util.parseOrigin(url).origin + path6);
         } else {
           if (!opts) {
             opts = typeof url === "object" ? url : {};
@@ -18752,11 +19267,11 @@ var require_lib = __commonJS({
     })();
     var __awaiter11 = exports2 && exports2.__awaiter || function(thisArg, _arguments, P, generator) {
       function adopt(value) {
-        return value instanceof P ? value : new P(function(resolve2) {
-          resolve2(value);
+        return value instanceof P ? value : new P(function(resolve3) {
+          resolve3(value);
         });
       }
-      return new (P || (P = Promise))(function(resolve2, reject) {
+      return new (P || (P = Promise))(function(resolve3, reject) {
         function fulfilled(value) {
           try {
             step(generator.next(value));
@@ -18772,7 +19287,7 @@ var require_lib = __commonJS({
           }
         }
         function step(result) {
-          result.done ? resolve2(result.value) : adopt(result.value).then(fulfilled, rejected);
+          result.done ? resolve3(result.value) : adopt(result.value).then(fulfilled, rejected);
         }
         step((generator = generator.apply(thisArg, _arguments || [])).next());
       });
@@ -18859,26 +19374,26 @@ var require_lib = __commonJS({
       }
       readBody() {
         return __awaiter11(this, void 0, void 0, function* () {
-          return new Promise((resolve2) => __awaiter11(this, void 0, void 0, function* () {
+          return new Promise((resolve3) => __awaiter11(this, void 0, void 0, function* () {
             let output = Buffer.alloc(0);
             this.message.on("data", (chunk) => {
               output = Buffer.concat([output, chunk]);
             });
             this.message.on("end", () => {
-              resolve2(output.toString());
+              resolve3(output.toString());
             });
           }));
         });
       }
       readBodyBuffer() {
         return __awaiter11(this, void 0, void 0, function* () {
-          return new Promise((resolve2) => __awaiter11(this, void 0, void 0, function* () {
+          return new Promise((resolve3) => __awaiter11(this, void 0, void 0, function* () {
             const chunks = [];
             this.message.on("data", (chunk) => {
               chunks.push(chunk);
             });
             this.message.on("end", () => {
-              resolve2(Buffer.concat(chunks));
+              resolve3(Buffer.concat(chunks));
             });
           }));
         });
@@ -19086,14 +19601,14 @@ var require_lib = __commonJS({
        */
       requestRaw(info2, data) {
         return __awaiter11(this, void 0, void 0, function* () {
-          return new Promise((resolve2, reject) => {
+          return new Promise((resolve3, reject) => {
             function callbackForResult(err, res) {
               if (err) {
                 reject(err);
               } else if (!res) {
                 reject(new Error("Unknown error"));
               } else {
-                resolve2(res);
+                resolve3(res);
               }
             }
             this.requestRawWithCallback(info2, data, callbackForResult);
@@ -19337,12 +19852,12 @@ var require_lib = __commonJS({
         return __awaiter11(this, void 0, void 0, function* () {
           retryNumber = Math.min(ExponentialBackoffCeiling2, retryNumber);
           const ms = ExponentialBackoffTimeSlice2 * Math.pow(2, retryNumber);
-          return new Promise((resolve2) => setTimeout(() => resolve2(), ms));
+          return new Promise((resolve3) => setTimeout(() => resolve3(), ms));
         });
       }
       _processResponse(res, options) {
         return __awaiter11(this, void 0, void 0, function* () {
-          return new Promise((resolve2, reject) => __awaiter11(this, void 0, void 0, function* () {
+          return new Promise((resolve3, reject) => __awaiter11(this, void 0, void 0, function* () {
             const statusCode = res.message.statusCode || 0;
             const response = {
               statusCode,
@@ -19350,7 +19865,7 @@ var require_lib = __commonJS({
               headers: {}
             };
             if (statusCode === HttpCodes2.NotFound) {
-              resolve2(response);
+              resolve3(response);
             }
             function dateTimeDeserializer(key, value) {
               if (typeof value === "string") {
@@ -19389,7 +19904,7 @@ var require_lib = __commonJS({
               err.result = response.result;
               reject(err);
             } else {
-              resolve2(response);
+              resolve3(response);
             }
           }));
         });
@@ -19683,11 +20198,11 @@ var tunnel = __toESM(require_tunnel2(), 1);
 var import_undici = __toESM(require_undici(), 1);
 var __awaiter = function(thisArg, _arguments, P, generator) {
   function adopt(value) {
-    return value instanceof P ? value : new P(function(resolve2) {
-      resolve2(value);
+    return value instanceof P ? value : new P(function(resolve3) {
+      resolve3(value);
     });
   }
-  return new (P || (P = Promise))(function(resolve2, reject) {
+  return new (P || (P = Promise))(function(resolve3, reject) {
     function fulfilled(value) {
       try {
         step(generator.next(value));
@@ -19703,7 +20218,7 @@ var __awaiter = function(thisArg, _arguments, P, generator) {
       }
     }
     function step(result) {
-      result.done ? resolve2(result.value) : adopt(result.value).then(fulfilled, rejected);
+      result.done ? resolve3(result.value) : adopt(result.value).then(fulfilled, rejected);
     }
     step((generator = generator.apply(thisArg, _arguments || [])).next());
   });
@@ -19776,26 +20291,26 @@ var HttpClientResponse = class {
   }
   readBody() {
     return __awaiter(this, void 0, void 0, function* () {
-      return new Promise((resolve2) => __awaiter(this, void 0, void 0, function* () {
+      return new Promise((resolve3) => __awaiter(this, void 0, void 0, function* () {
         let output = Buffer.alloc(0);
         this.message.on("data", (chunk) => {
           output = Buffer.concat([output, chunk]);
         });
         this.message.on("end", () => {
-          resolve2(output.toString());
+          resolve3(output.toString());
         });
       }));
     });
   }
   readBodyBuffer() {
     return __awaiter(this, void 0, void 0, function* () {
-      return new Promise((resolve2) => __awaiter(this, void 0, void 0, function* () {
+      return new Promise((resolve3) => __awaiter(this, void 0, void 0, function* () {
         const chunks = [];
         this.message.on("data", (chunk) => {
           chunks.push(chunk);
         });
         this.message.on("end", () => {
-          resolve2(Buffer.concat(chunks));
+          resolve3(Buffer.concat(chunks));
         });
       }));
     });
@@ -19998,14 +20513,14 @@ var HttpClient = class {
    */
   requestRaw(info2, data) {
     return __awaiter(this, void 0, void 0, function* () {
-      return new Promise((resolve2, reject) => {
+      return new Promise((resolve3, reject) => {
         function callbackForResult(err, res) {
           if (err) {
             reject(err);
           } else if (!res) {
             reject(new Error("Unknown error"));
           } else {
-            resolve2(res);
+            resolve3(res);
           }
         }
         this.requestRawWithCallback(info2, data, callbackForResult);
@@ -20249,12 +20764,12 @@ var HttpClient = class {
     return __awaiter(this, void 0, void 0, function* () {
       retryNumber = Math.min(ExponentialBackoffCeiling, retryNumber);
       const ms = ExponentialBackoffTimeSlice * Math.pow(2, retryNumber);
-      return new Promise((resolve2) => setTimeout(() => resolve2(), ms));
+      return new Promise((resolve3) => setTimeout(() => resolve3(), ms));
     });
   }
   _processResponse(res, options) {
     return __awaiter(this, void 0, void 0, function* () {
-      return new Promise((resolve2, reject) => __awaiter(this, void 0, void 0, function* () {
+      return new Promise((resolve3, reject) => __awaiter(this, void 0, void 0, function* () {
         const statusCode = res.message.statusCode || 0;
         const response = {
           statusCode,
@@ -20262,7 +20777,7 @@ var HttpClient = class {
           headers: {}
         };
         if (statusCode === HttpCodes.NotFound) {
-          resolve2(response);
+          resolve3(response);
         }
         function dateTimeDeserializer(key, value) {
           if (typeof value === "string") {
@@ -20301,7 +20816,7 @@ var HttpClient = class {
           err.result = response.result;
           reject(err);
         } else {
-          resolve2(response);
+          resolve3(response);
         }
       }));
     });
@@ -20312,11 +20827,11 @@ var lowercaseKeys = (obj) => Object.keys(obj).reduce((c, k) => (c[k.toLowerCase(
 // node_modules/@actions/http-client/lib/auth.js
 var __awaiter2 = function(thisArg, _arguments, P, generator) {
   function adopt(value) {
-    return value instanceof P ? value : new P(function(resolve2) {
-      resolve2(value);
+    return value instanceof P ? value : new P(function(resolve3) {
+      resolve3(value);
     });
   }
-  return new (P || (P = Promise))(function(resolve2, reject) {
+  return new (P || (P = Promise))(function(resolve3, reject) {
     function fulfilled(value) {
       try {
         step(generator.next(value));
@@ -20332,7 +20847,7 @@ var __awaiter2 = function(thisArg, _arguments, P, generator) {
       }
     }
     function step(result) {
-      result.done ? resolve2(result.value) : adopt(result.value).then(fulfilled, rejected);
+      result.done ? resolve3(result.value) : adopt(result.value).then(fulfilled, rejected);
     }
     step((generator = generator.apply(thisArg, _arguments || [])).next());
   });
@@ -20363,11 +20878,11 @@ var BearerCredentialHandler = class {
 // node_modules/@actions/core/lib/oidc-utils.js
 var __awaiter3 = function(thisArg, _arguments, P, generator) {
   function adopt(value) {
-    return value instanceof P ? value : new P(function(resolve2) {
-      resolve2(value);
+    return value instanceof P ? value : new P(function(resolve3) {
+      resolve3(value);
     });
   }
-  return new (P || (P = Promise))(function(resolve2, reject) {
+  return new (P || (P = Promise))(function(resolve3, reject) {
     function fulfilled(value) {
       try {
         step(generator.next(value));
@@ -20383,7 +20898,7 @@ var __awaiter3 = function(thisArg, _arguments, P, generator) {
       }
     }
     function step(result) {
-      result.done ? resolve2(result.value) : adopt(result.value).then(fulfilled, rejected);
+      result.done ? resolve3(result.value) : adopt(result.value).then(fulfilled, rejected);
     }
     step((generator = generator.apply(thisArg, _arguments || [])).next());
   });
@@ -20452,11 +20967,11 @@ var import_os = require("os");
 var import_fs = require("fs");
 var __awaiter4 = function(thisArg, _arguments, P, generator) {
   function adopt(value) {
-    return value instanceof P ? value : new P(function(resolve2) {
-      resolve2(value);
+    return value instanceof P ? value : new P(function(resolve3) {
+      resolve3(value);
     });
   }
-  return new (P || (P = Promise))(function(resolve2, reject) {
+  return new (P || (P = Promise))(function(resolve3, reject) {
     function fulfilled(value) {
       try {
         step(generator.next(value));
@@ -20472,7 +20987,7 @@ var __awaiter4 = function(thisArg, _arguments, P, generator) {
       }
     }
     function step(result) {
-      result.done ? resolve2(result.value) : adopt(result.value).then(fulfilled, rejected);
+      result.done ? resolve3(result.value) : adopt(result.value).then(fulfilled, rejected);
     }
     step((generator = generator.apply(thisArg, _arguments || [])).next());
   });
@@ -20748,11 +21263,11 @@ var fs2 = __toESM(require("fs"), 1);
 var path = __toESM(require("path"), 1);
 var __awaiter5 = function(thisArg, _arguments, P, generator) {
   function adopt(value) {
-    return value instanceof P ? value : new P(function(resolve2) {
-      resolve2(value);
+    return value instanceof P ? value : new P(function(resolve3) {
+      resolve3(value);
     });
   }
-  return new (P || (P = Promise))(function(resolve2, reject) {
+  return new (P || (P = Promise))(function(resolve3, reject) {
     function fulfilled(value) {
       try {
         step(generator.next(value));
@@ -20768,7 +21283,7 @@ var __awaiter5 = function(thisArg, _arguments, P, generator) {
       }
     }
     function step(result) {
-      result.done ? resolve2(result.value) : adopt(result.value).then(fulfilled, rejected);
+      result.done ? resolve3(result.value) : adopt(result.value).then(fulfilled, rejected);
     }
     step((generator = generator.apply(thisArg, _arguments || [])).next());
   });
@@ -20872,11 +21387,11 @@ function isUnixExecutable(stats) {
 // node_modules/@actions/io/lib/io.js
 var __awaiter6 = function(thisArg, _arguments, P, generator) {
   function adopt(value) {
-    return value instanceof P ? value : new P(function(resolve2) {
-      resolve2(value);
+    return value instanceof P ? value : new P(function(resolve3) {
+      resolve3(value);
     });
   }
-  return new (P || (P = Promise))(function(resolve2, reject) {
+  return new (P || (P = Promise))(function(resolve3, reject) {
     function fulfilled(value) {
       try {
         step(generator.next(value));
@@ -20892,7 +21407,7 @@ var __awaiter6 = function(thisArg, _arguments, P, generator) {
       }
     }
     function step(result) {
-      result.done ? resolve2(result.value) : adopt(result.value).then(fulfilled, rejected);
+      result.done ? resolve3(result.value) : adopt(result.value).then(fulfilled, rejected);
     }
     step((generator = generator.apply(thisArg, _arguments || [])).next());
   });
@@ -20966,11 +21481,11 @@ function findInPath(tool) {
 var import_timers = require("timers");
 var __awaiter7 = function(thisArg, _arguments, P, generator) {
   function adopt(value) {
-    return value instanceof P ? value : new P(function(resolve2) {
-      resolve2(value);
+    return value instanceof P ? value : new P(function(resolve3) {
+      resolve3(value);
     });
   }
-  return new (P || (P = Promise))(function(resolve2, reject) {
+  return new (P || (P = Promise))(function(resolve3, reject) {
     function fulfilled(value) {
       try {
         step(generator.next(value));
@@ -20986,7 +21501,7 @@ var __awaiter7 = function(thisArg, _arguments, P, generator) {
       }
     }
     function step(result) {
-      result.done ? resolve2(result.value) : adopt(result.value).then(fulfilled, rejected);
+      result.done ? resolve3(result.value) : adopt(result.value).then(fulfilled, rejected);
     }
     step((generator = generator.apply(thisArg, _arguments || [])).next());
   });
@@ -21205,7 +21720,7 @@ var ToolRunner = class extends events.EventEmitter {
         this.toolPath = path3.resolve(process.cwd(), this.options.cwd || process.cwd(), this.toolPath);
       }
       this.toolPath = yield which(this.toolPath, true);
-      return new Promise((resolve2, reject) => __awaiter7(this, void 0, void 0, function* () {
+      return new Promise((resolve3, reject) => __awaiter7(this, void 0, void 0, function* () {
         this._debug(`exec tool: ${this.toolPath}`);
         this._debug("arguments:");
         for (const arg of this.args) {
@@ -21288,7 +21803,7 @@ var ToolRunner = class extends events.EventEmitter {
           if (error2) {
             reject(error2);
           } else {
-            resolve2(exitCode);
+            resolve3(exitCode);
           }
         });
         if (this.options.input) {
@@ -21411,11 +21926,11 @@ var ExecState = class _ExecState extends events.EventEmitter {
 // node_modules/@actions/exec/lib/exec.js
 var __awaiter8 = function(thisArg, _arguments, P, generator) {
   function adopt(value) {
-    return value instanceof P ? value : new P(function(resolve2) {
-      resolve2(value);
+    return value instanceof P ? value : new P(function(resolve3) {
+      resolve3(value);
     });
   }
-  return new (P || (P = Promise))(function(resolve2, reject) {
+  return new (P || (P = Promise))(function(resolve3, reject) {
     function fulfilled(value) {
       try {
         step(generator.next(value));
@@ -21431,7 +21946,7 @@ var __awaiter8 = function(thisArg, _arguments, P, generator) {
       }
     }
     function step(result) {
-      result.done ? resolve2(result.value) : adopt(result.value).then(fulfilled, rejected);
+      result.done ? resolve3(result.value) : adopt(result.value).then(fulfilled, rejected);
     }
     step((generator = generator.apply(thisArg, _arguments || [])).next());
   });
@@ -21456,11 +21971,11 @@ var arch = import_os2.default.arch();
 // node_modules/@actions/core/lib/core.js
 var __awaiter9 = function(thisArg, _arguments, P, generator) {
   function adopt(value) {
-    return value instanceof P ? value : new P(function(resolve2) {
-      resolve2(value);
+    return value instanceof P ? value : new P(function(resolve3) {
+      resolve3(value);
     });
   }
-  return new (P || (P = Promise))(function(resolve2, reject) {
+  return new (P || (P = Promise))(function(resolve3, reject) {
     function fulfilled(value) {
       try {
         step(generator.next(value));
@@ -21476,7 +21991,7 @@ var __awaiter9 = function(thisArg, _arguments, P, generator) {
       }
     }
     function step(result) {
-      result.done ? resolve2(result.value) : adopt(result.value).then(fulfilled, rejected);
+      result.done ? resolve3(result.value) : adopt(result.value).then(fulfilled, rejected);
     }
     step((generator = generator.apply(thisArg, _arguments || [])).next());
   });
@@ -21562,13 +22077,35 @@ var os6 = __toESM(require("os"));
 var path4 = __toESM(require("path"));
 var import_promises = require("stream/promises");
 var import_promises2 = require("timers/promises");
+
+// src/version.ts
+var ACTION_VERSION = "";
+var ACTION_REPOSITORY = "code-cargo/cargowall-action";
+function sourceFromPath(dir) {
+  const m = dir.match(/\/_actions\/([^/]+)\/([^/]+)\/([^/]+)(\/|$)/);
+  return m ? { repo: `${m[1]}/${m[2]}`, ref: m[3] } : null;
+}
+function releaseAt(version, ref) {
+  if (ref.startsWith(version) && /^(-rc\.\d+)?$/.test(ref.slice(version.length))) return ref;
+  if (ref === version.split(".")[0]) return version;
+  return `${version} or a later commit`;
+}
+function actionVersionLine(version = ACTION_VERSION, env = process.env, dir = __dirname) {
+  const repo = env.GITHUB_ACTION_REPOSITORY ?? "";
+  const found = sourceFromPath(dir) ?? (repo ? { repo, ref: env.GITHUB_ACTION_REF ?? "" } : null);
+  const source = found ? found.ref ? `${found.repo}@${found.ref}` : found.repo : "source not reported by the runner";
+  const ref = found?.repo.toLowerCase() === ACTION_REPOSITORY ? found.ref : "";
+  return `cargowall-action: ${version ? `${releaseAt(version, ref)} (${source})` : source}`;
+}
+
+// src/setup.ts
 var INSTALL_DIR = "/usr/local/bin";
 var BINARY_NAME = "cargowall";
-var CARGOWALL_VERSION = "v2.0.0-rc.13";
+var CARGOWALL_VERSION = "v2.0.0-rc.18";
 var CARGOWALL_REPO = "code-cargo/cargowall";
 var CARGOWALL_DIGESTS = {
-  amd64: "bdf4c8a89c932bb7ba558967acbf0c786cb968533b44243b4fa2ac9b1765f5c0",
-  arm64: "115334466613d796aa583a36a3a646cd750e5a1aa7527ff7d871facdefaa6f67"
+  amd64: "05129ac023e7257a146dd151340176bf44142148a94ca95b1dea58d522745c00",
+  arm64: "3d221436917d059246e2550912d2fcb510d5b0c2a26657d2b69b4ca2fcbfa037"
 };
 function linuxArch() {
   const archRaw = os6.arch();
@@ -21655,6 +22192,7 @@ async function setup() {
   const binaryPath = getInput("binary-path");
   const sourceRef = getInput("source-ref");
   startGroup("CargoWall Setup");
+  info(actionVersionLine());
   try {
     if (binaryPath) {
       await installFromLocalPath(binaryPath);
@@ -21746,7 +22284,7 @@ async function downloadAndInstall() {
   }
   const repo = "code-cargo/cargowall";
   const releaseBase = `https://github.com/${repo}/releases/download/${CARGOWALL_VERSION}`;
-  info(`CargoWall version: ${CARGOWALL_VERSION}`);
+  info(`CargoWall version: ${CARGOWALL_VERSION} (the cargowall binary this action pins; the two are versioned separately)`);
   const binaryAsset = `cargowall-linux-${arch3}`;
   info(`Downloading ${binaryAsset} from ${repo} release ${CARGOWALL_VERSION}`);
   const tempDir = await import_fs2.promises.mkdtemp(path4.join(os6.tmpdir(), "cargowall-"));
@@ -21889,8 +22427,8 @@ var Context = class {
       if ((0, import_fs3.existsSync)(process.env.GITHUB_EVENT_PATH)) {
         this.payload = JSON.parse((0, import_fs3.readFileSync)(process.env.GITHUB_EVENT_PATH, { encoding: "utf8" }));
       } else {
-        const path5 = process.env.GITHUB_EVENT_PATH;
-        process.stdout.write(`GITHUB_EVENT_PATH ${path5} does not exist${import_os3.EOL}`);
+        const path6 = process.env.GITHUB_EVENT_PATH;
+        process.stdout.write(`GITHUB_EVENT_PATH ${path6} does not exist${import_os3.EOL}`);
       }
     }
     this.eventName = process.env.GITHUB_EVENT_NAME;
@@ -21931,11 +22469,11 @@ var httpClient = __toESM(require_lib(), 1);
 var import_undici2 = __toESM(require_undici(), 1);
 var __awaiter10 = function(thisArg, _arguments, P, generator) {
   function adopt(value) {
-    return value instanceof P ? value : new P(function(resolve2) {
-      resolve2(value);
+    return value instanceof P ? value : new P(function(resolve3) {
+      resolve3(value);
     });
   }
-  return new (P || (P = Promise))(function(resolve2, reject) {
+  return new (P || (P = Promise))(function(resolve3, reject) {
     function fulfilled(value) {
       try {
         step(generator.next(value));
@@ -21951,7 +22489,7 @@ var __awaiter10 = function(thisArg, _arguments, P, generator) {
       }
     }
     function step(result) {
-      result.done ? resolve2(result.value) : adopt(result.value).then(fulfilled, rejected);
+      result.done ? resolve3(result.value) : adopt(result.value).then(fulfilled, rejected);
     }
     step((generator = generator.apply(thisArg, _arguments || [])).next());
   });
@@ -25585,8 +26123,8 @@ var context2 = new Context();
 
 // src/start.ts
 var import_child_process = require("child_process");
-var import_fs6 = require("fs");
 var import_fs7 = require("fs");
+var import_fs8 = require("fs");
 
 // src/dns.ts
 var import_fs4 = require("fs");
@@ -25621,6 +26159,8 @@ function isValidIPv6(ip) {
 var loopback = new import_net.BlockList();
 loopback.addSubnet("127.0.0.0", 8, "ipv4");
 loopback.addAddress("::1", "ipv6");
+loopback.addAddress("0.0.0.0", "ipv4");
+loopback.addAddress("::", "ipv6");
 function isLoopback(ip) {
   const addr = ip.startsWith("[") && ip.endsWith("]") ? ip.slice(1, -1) : ip;
   if ((0, import_net.isIPv4)(addr)) return loopback.check(addr, "ipv4");
@@ -25773,21 +26313,501 @@ async function detectDnsUpstream(userInput) {
   return { primary: fallback, all: [fallback], source: "fallback" };
 }
 
-// src/resolvconf.ts
+// src/configfile.ts
 var import_fs5 = require("fs");
+var import_net2 = require("net");
+var path5 = __toESM(require("path"));
+var CONFIG_KEYS = ["rules", "defaultAction", "searchDomains", "sudoLockdown", "steps"];
+var RULE_KEYS = ["type", "value", "ports", "action"];
+var PORT_KEYS = ["port", "protocol"];
+var STEP_KEYS = ["id", "rules"];
+var SUDO_LOCKDOWN_KEYS = ["enabled", "allowCommands"];
+var PROTOCOLS = ["all", "tcp", "udp", "icmp"];
+var RULE_TYPES = ["hostname", "cidr"];
+var ACTIONS = ["allow", "deny"];
+async function resolveConfigFile(configFile, inputs) {
+  if (!configFile) return null;
+  const conflicting = [
+    ["allowed-hosts", inputs.allowedHosts],
+    ["allowed-cidrs", inputs.allowedCidrs],
+    ["search-domains", inputs.searchDomains]
+  ].filter(([, value]) => value).map(([name]) => name);
+  if (conflicting.length > 0) {
+    throw new Error(
+      `config-file can't be combined with ${conflicting.join(", ")}: the file is this step's whole configuration, so give those rules and search domains in it`
+    );
+  }
+  const resolved = path5.resolve(configFile);
+  let raw;
+  try {
+    raw = await import_fs5.promises.readFile(resolved, "utf8");
+  } catch (error2) {
+    throw new Error(`config-file ${configFile} can't be read: ${error2 instanceof Error ? error2.message : error2}`);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error2) {
+    throw new Error(`config-file ${configFile} isn't JSON: ${error2 instanceof Error ? error2.message : error2}`);
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new Error(`config-file ${configFile} isn't a JSON object`);
+  }
+  const repeated = repeatedKey(raw);
+  if (repeated) {
+    throw new Error(
+      `config-file ${configFile}: ${repeated}; give each key once, since cargowall reads every occurrence and these checks only the last`
+    );
+  }
+  const file = parsed;
+  const unknown = Object.keys(file).filter((key) => !CONFIG_KEYS.includes(key));
+  if (unknown.length > 0) {
+    throw new Error(
+      `config-file ${configFile} has keys cargowall doesn't read: ${unknown.join(", ")} (it reads ${CONFIG_KEYS.join(", ")})`
+    );
+  }
+  const lockdown = file.sudoLockdown;
+  const problem = (file.defaultAction === void 0 || ACTIONS.includes(file.defaultAction) ? null : 'defaultAction must be "allow" or "deny", in lowercase, or left out for deny: cargowall reads any other value as deny') ?? rulesProblem(file.rules, "rules", false) ?? stepsProblem(file.steps) ?? (lockdown === void 0 ? null : keysProblem(lockdown, "sudoLockdown", SUDO_LOCKDOWN_KEYS) ?? allowCommandsProblem(lockdown.allowCommands));
+  if (problem) throw new Error(`config-file ${configFile}: ${problem}`);
+  return {
+    path: resolved,
+    sudoLockdown: isObject(lockdown) ? lockdown.enabled === true : null
+  };
+}
+function isObject(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function keysProblem(value, where, keys) {
+  if (!isObject(value)) return `${where} isn't an object`;
+  const unknown = Object.keys(value).filter((key) => !keys.includes(key));
+  if (unknown.length === 0) return null;
+  return `${where} has keys cargowall doesn't read: ${unknown.join(", ")} (it reads ${keys.join(", ")}, exactly)`;
+}
+function rulesProblem(rules, where, step) {
+  if (rules === void 0) return null;
+  if (!Array.isArray(rules)) return `${where} isn't a list`;
+  for (const [i, rule] of rules.entries()) {
+    const ruleProblem = keysProblem(rule, `${where}[${i}]`, RULE_KEYS) ?? ruleValuesProblem(rule, `${where}[${i}]`, step);
+    if (ruleProblem) return ruleProblem;
+    const ports = rule.ports;
+    if (ports === void 0) continue;
+    if (!Array.isArray(ports)) return `${where}[${i}].ports isn't a list`;
+    if (ports.length === 0) return `${where}[${i}].ports is empty, which cargowall reads as every port: leave ports out for every port`;
+    for (const [j, port] of ports.entries()) {
+      const portProblem = isObject(port) ? keysProblem(port, `${where}[${i}].ports[${j}]`, PORT_KEYS) : null;
+      if (portProblem) return portProblem;
+      if (!isObject(port) || !PROTOCOLS.includes(port.protocol)) {
+        return `${where}[${i}].ports[${j}] needs a protocol, one of ${PROTOCOLS.join(", ")} in lowercase, as in {"port": 443, "protocol": "tcp"}: cargowall skips a port entry without one, leaving the rule on every port`;
+      }
+    }
+  }
+  return null;
+}
+function ruleValuesProblem(rule, where, step) {
+  if (!RULE_TYPES.includes(rule.type)) {
+    return `${where}.type must be "hostname" or "cidr", in lowercase: cargowall drops a rule of any other type`;
+  }
+  if (typeof rule.value !== "string" || rule.value === "") return `${where}.value must be a non-empty string`;
+  if (rule.type === "hostname") {
+    const problem = hostnameProblem(rule.value);
+    if (problem) return `${where}.value ${JSON.stringify(rule.value)} ${problem}`;
+  }
+  if (step) {
+    if (rule.action !== void 0 && rule.action !== "allow") {
+      return `${where}.action must be "allow", in lowercase, or left out: a step's rules only allow`;
+    }
+  } else if (!ACTIONS.includes(rule.action)) {
+    return `${where}.action must be "allow" or "deny", in lowercase: cargowall matches a job rule with any other action, or none, to nothing`;
+  }
+  return null;
+}
+var LABEL = /^(\*\*?|[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?)$/;
+function hostnameProblem(value) {
+  if ((0, import_net2.isIP)(value)) return "is an IP address: give it as type cidr";
+  const [address, bits, ...rest] = value.split("/");
+  if (rest.length === 0 && (0, import_net2.isIP)(address) && /^\d+$/.test(bits ?? "")) return "is a CIDR: give it as type cidr";
+  if (value.includes("/")) return "is a URL or a path, not a hostname: give the host alone";
+  if (value.includes(":")) return "has a port: give the host alone and its ports in ports";
+  if (value.includes(",")) return "lists more than one host: give one host per rule";
+  if (/\s/.test(value)) return "has whitespace";
+  if (value.startsWith(".")) return "starts with a dot: leave it out, since a name already covers its subdomains";
+  if (value.endsWith(".")) return "ends with a dot: leave it out";
+  if (/[^\x20-\x7e]/.test(value)) return "has a non-ASCII character: give the punycode (xn--) form";
+  if (value.length > 253) return "is longer than 253 characters";
+  const labels = value.split(".");
+  for (const [i, label] of labels.entries()) {
+    if (label.length > 63) return "has a label longer than 63 characters";
+    if (!LABEL.test(label)) {
+      return "is not a hostname: give labels of letters, digits, hyphens and underscores, or a whole-label * or **, separated by single dots";
+    }
+    if (label === "**" && labels[i - 1] === "**") return "repeats **: one ** label already matches any depth";
+  }
+  return null;
+}
+var COMMAND_PATH = /^\/[A-Za-z0-9._+@/-]+$/;
+function allowCommandsProblem(commands) {
+  if (commands === void 0) return null;
+  if (!Array.isArray(commands)) return "sudoLockdown.allowCommands isn't a list";
+  for (const [i, command] of commands.entries()) {
+    if (typeof command !== "string" || !/^\/\S+$/.test(command)) {
+      return `sudoLockdown.allowCommands[${i}] must be a bare absolute path, such as /usr/bin/apt-get: cargowall drops any arguments, which would allow the command with every argument`;
+    }
+    if (!COMMAND_PATH.test(command)) {
+      return `sudoLockdown.allowCommands[${i}] may hold only letters, digits and ._+@/- after its leading /: a comma would split it into two commands, and sudoers reads others as its own syntax`;
+    }
+  }
+  return null;
+}
+function stepsProblem(steps) {
+  if (steps === void 0) return null;
+  if (!Array.isArray(steps)) return "steps isn't a list";
+  for (const [i, step] of steps.entries()) {
+    const problem = keysProblem(step, `steps[${i}]`, STEP_KEYS) ?? rulesProblem(step.rules, `steps[${i}].rules`, true);
+    if (problem) return problem;
+  }
+  return null;
+}
+function repeatedKey(raw) {
+  const stack = [];
+  const pathOf = (parent) => {
+    if (!parent) return "";
+    if (!parent.keys) return `${parent.path}[${parent.index}]`;
+    return parent.path ? `${parent.path}.${parent.key}` : parent.key;
+  };
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    const top = stack.at(-1);
+    if (c === '"') {
+      let end = i + 1;
+      while (raw[end] !== '"') end += raw[end] === "\\" ? 2 : 1;
+      if (top?.keys && top.expectKey) {
+        const key = JSON.parse(raw.slice(i, end + 1));
+        if (top.keys.has(key)) return `${top.path || "the file"} repeats the key ${key}`;
+        top.keys.add(key);
+        top.key = key;
+        top.expectKey = false;
+      }
+      i = end;
+    } else if (c === "{" || c === "[") {
+      stack.push({ path: pathOf(top), keys: c === "{" ? /* @__PURE__ */ new Set() : null, key: "", index: 0, expectKey: c === "{" });
+    } else if (c === "}" || c === "]") {
+      stack.pop();
+    } else if (c === "," && top) {
+      if (top.keys) top.expectKey = true;
+      else top.index++;
+    }
+  }
+  return null;
+}
+var FILE_LOADED = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} Config loaded successfully( |$)/;
+var POLICY_LOADED = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} Policy loaded from CodeCargo API( |$)/;
+var DROPPED = /^::error::(Unknown Rule type|Invalid CIDR\/IP|Invalid hostname pattern)( |$)/;
+async function requireConfigLoaded(logPath, configFile) {
+  let log = "";
+  try {
+    log = await import_fs5.promises.readFile(logPath, "utf8");
+  } catch {
+  }
+  const lines = log.split("\n");
+  const why = lines.find((line) => line.includes("No config loaded"));
+  const policy = lines.some((line) => POLICY_LOADED.test(line));
+  if (!why && (policy || lines.some((line) => FILE_LOADED.test(line)))) {
+    const dropped = policy ? [] : [...new Set(lines.filter((line) => DROPPED.test(line)))];
+    if (dropped.length === 0) return;
+    throw new Error(
+      `CargoWall loaded config-file ${configFile} but dropped rules from it, so they don't apply. Fix the file; cargowall said: ${dropped.map((line) => line.slice("::error::".length)).join("; ")}`
+    );
+  }
+  throw new Error(
+    `CargoWall did not load config-file ${configFile}, so it is running deny-all, with only CI infrastructure allowed (in audit, every other connection is reported as would-deny). Fix the file${why ? `; cargowall said: ${why.replace(/^.*?No config loaded/, "No config loaded").trim()}` : ""}`
+  );
+}
+
+// src/env.ts
+var JOB_VARS = [
+  // Go's HTTP transport, for the policy fetch and OTLP export.
+  "HTTPS_PROXY",
+  "HTTP_PROXY",
+  "NO_PROXY",
+  "https_proxy",
+  "http_proxy",
+  "no_proxy",
+  // OTLP log export (pkg/otlp); OTEL_EXPORTER_OTLP_* by prefix below.
+  "OTEL_RESOURCE_ATTRIBUTES",
+  "OTEL_SERVICE_NAME",
+  // The runner's endpoints, which the GitHub auto-allow opens.
+  "ACTIONS_RUNTIME_URL",
+  "ACTIONS_RESULTS_URL",
+  "ACTIONS_CACHE_URL",
+  "ACTIONS_ID_TOKEN_REQUEST_URL",
+  // How the job reaches Docker. cargowall identifies the daemon the job's
+  // docker CLI uses from DOCKER_HOST, DOCKER_CONTEXT, DOCKER_CONFIG and
+  // HOME, as the CLI resolves it (pkg/podenv), reading them from the
+  // environment the sudo that started it was given; and its own docker
+  // probe after a restart (docker info) is that CLI, which needs the TLS
+  // and API-version variables beside DOCKER_HOST to reach the same daemon.
+  // No cargowall setting is bound to any of them. HOME, DOCKER_CONFIG and
+  // DOCKER_CONTEXT reach only the sudo process, never cargowall's own
+  // environment (SPAWN_ONLY_VARS).
+  "DOCKER_HOST",
+  "DOCKER_CONTEXT",
+  "DOCKER_CONFIG",
+  "DOCKER_TLS",
+  "DOCKER_TLS_VERIFY",
+  "DOCKER_CERT_PATH",
+  "DOCKER_API_VERSION",
+  "HOME"
+];
+var CARGOWALL_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin";
+var LOCAL_CONFIG_VARS = [
+  "CARGOWALL_DEFAULT_ACTION",
+  "CARGOWALL_ALLOWED_HOSTS",
+  "CARGOWALL_ALLOWED_CIDRS",
+  "CARGOWALL_BLOCKED_HOSTS",
+  "CARGOWALL_BLOCKED_CIDRS",
+  "CARGOWALL_SEARCH_DOMAINS"
+];
+var CARGOWALL_READS = [
+  "CARGOWALL_ALLOW_EXISTING_CONNECTIONS",
+  "CARGOWALL_API_FAILURE_MODE",
+  "CARGOWALL_API_URL",
+  "CARGOWALL_AUDIT_LOG",
+  "CARGOWALL_AUDIT_MODE",
+  "CARGOWALL_AUTO_ALLOW_CLOUD_METADATA",
+  "CARGOWALL_AUTO_ALLOW_GITHUB_HOSTS",
+  "CARGOWALL_AUTO_ALLOW_GITLAB_HOSTS",
+  "CARGOWALL_BPF_STATS",
+  "CARGOWALL_CONFIG",
+  "CARGOWALL_CONTAINER_EGRESS",
+  "CARGOWALL_DNS_QUERY_FILTERING",
+  "CARGOWALL_DNS_REDIRECT",
+  "CARGOWALL_DNS_REDIRECT_IPTABLES",
+  "CARGOWALL_DNS_UPSTREAM",
+  "CARGOWALL_DOCKER_DNS_INTERCEPTION",
+  "CARGOWALL_FAILURE_FILE",
+  "CARGOWALL_GITHUB_ACTION",
+  "CARGOWALL_GITLAB_CI",
+  "CARGOWALL_INTERFACE",
+  "CARGOWALL_JOB_KEY",
+  "CARGOWALL_PIDFILE",
+  "CARGOWALL_PREPOPULATE_DNS_CACHE",
+  "CARGOWALL_READY_FILE",
+  "CARGOWALL_RUNNER_WORKER_PID",
+  "CARGOWALL_STEP_ATTRIBUTION",
+  "CARGOWALL_STEP_ORDINAL_BASE",
+  "CARGOWALL_SUDO_ALLOW_COMMANDS",
+  "CARGOWALL_SUDO_LOCKDOWN",
+  "CARGOWALL_SUDO_LOCKDOWN_USER",
+  "CARGOWALL_TLS_SNI",
+  "CODECARGO_AUTH_TOKEN",
+  // Read directly, not through a flag.
+  "CARGOWALL_CLOUD_PROVIDER",
+  "CARGOWALL_AZURE_INFRA_HOSTS",
+  "CARGOWALL_GITHUB_SERVICE_HOSTS",
+  "CARGOWALL_GITLAB_SERVICE_HOSTS",
+  ...LOCAL_CONFIG_VARS
+];
+var TRUST_STORE_VARS = ["SSL_CERT_FILE", "SSL_CERT_DIR"];
+var JOB_PREFIXES = ["OTEL_EXPORTER_OTLP_"];
+function cargowallEnv(job, settings) {
+  const env = {};
+  for (const [name, value] of Object.entries(job)) {
+    if (value === void 0) continue;
+    if (JOB_VARS.includes(name) || JOB_PREFIXES.some((p) => name.startsWith(p))) {
+      env[name] = value;
+    }
+  }
+  env.CARGOWALL_GITHUB_SERVICE_HOSTS = settings.githubServiceHosts;
+  env.CARGOWALL_AZURE_INFRA_HOSTS = settings.azureInfraHosts;
+  if (settings.cloudProvider) env.CARGOWALL_CLOUD_PROVIDER = settings.cloudProvider;
+  Object.assign(env, localConfigEnv(settings));
+  env.PATH = CARGOWALL_PATH;
+  setDefaultCertPath(env);
+  const trustStore = TRUST_STORE_VARS.filter((name) => isSet(job[name]));
+  return { env, preserved: preservedEnv(env), trustStore };
+}
+function isSet(value) {
+  return (value ?? "").trim() !== "";
+}
+function jobConfigVars(job) {
+  return CARGOWALL_READS.filter((name) => isSet(job[name])).sort();
+}
+function requireNoJobConfig(job) {
+  const names = jobConfigVars(job);
+  if (names.length === 0) return;
+  throw new Error(
+    `CargoWall is not configured from the job's environment, and the job sets ${names.join(", ")}. Nothing was started. Remove ${names.length === 1 ? "it" : "them"} (from the workflow's, job's or step's env:, $GITHUB_ENV or the runner's own environment), and set what you need through this step's inputs, its config-file or the CodeCargo policy.`
+  );
+}
+var CLOUD_PROVIDERS = ["aws", "azure", "gcp"];
+function hostInputs(raw) {
+  const args = [];
+  if (raw.bpfStats === "true") args.push("--bpf-stats");
+  const iface = raw.iface.trim();
+  if (iface !== "") {
+    if (!/^[^\s/]{1,15}$/.test(iface) || iface === "." || iface === "..") {
+      throw new Error(`Invalid "interface" value "${raw.iface}" \u2014 expected a network interface name, such as "eth0".`);
+    }
+    args.push(`--interface=${iface}`);
+  }
+  const cloudProvider = raw.cloudProvider.trim().toLowerCase();
+  if (cloudProvider !== "" && !CLOUD_PROVIDERS.includes(cloudProvider)) {
+    throw new Error(
+      `Invalid "cloud-provider" value "${raw.cloudProvider}" \u2014 expected ${CLOUD_PROVIDERS.map((v) => `"${v}"`).join(", ")}.`
+    );
+  }
+  return { args, cloudProvider };
+}
+function localConfigEnv(settings) {
+  if (settings.configFile) return {};
+  const env = { CARGOWALL_DEFAULT_ACTION: "deny" };
+  if (settings.allowedHosts) env.CARGOWALL_ALLOWED_HOSTS = settings.allowedHosts;
+  if (settings.allowedCidrs) env.CARGOWALL_ALLOWED_CIDRS = settings.allowedCidrs;
+  if (settings.searchDomains) env.CARGOWALL_SEARCH_DOMAINS = settings.searchDomains;
+  return env;
+}
+function trustStoreWarning(trustStore, fetchPosture, env) {
+  const otlp = Boolean(env.OTEL_EXPORTER_OTLP_ENDPOINT || env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT);
+  if (trustStore.length === 0 || fetchPosture === null && !otlp) return null;
+  const consequence = fetchPosture === "audit" ? "the policy fetch fails and the run is audited instead of enforced" : fetchPosture === "fail" ? "the policy fetch fails and the run is locked down" : fetchPosture !== null ? "the policy fetch fails and this step's own configuration applies" : "OTLP export fails";
+  return `CargoWall doesn't pass ${trustStore.join(", ")} to cargowall: a private CA it needs, for a TLS-intercepting proxy say, must be in the system trust store, or ${consequence}.`;
+}
+var SPAWN_ONLY_VARS = ["HOME", "DOCKER_CONFIG", "DOCKER_CONTEXT"];
+function preservedEnv(env) {
+  const out = { ...env };
+  for (const name of SPAWN_ONLY_VARS) delete out[name];
+  return out;
+}
+function setDefaultCertPath(env) {
+  const blank = (v) => (v ?? "").trim() === "";
+  if (blank(env.DOCKER_TLS_VERIFY) && blank(env.DOCKER_TLS) || !blank(env.DOCKER_CERT_PATH)) return;
+  const certs = !blank(env.DOCKER_CONFIG) ? env.DOCKER_CONFIG : !blank(env.HOME) ? `${env.HOME}/.docker` : void 0;
+  if (certs) env.DOCKER_CERT_PATH = certs;
+}
+
+// src/effective.ts
+var AUDIT_NOTICE = "CargoWall running in AUDIT MODE - connections logged but NOT blocked";
+function previewNotice(mode, postureFlags) {
+  if (mode === "audit" || !postureFlags.includes("--container-egress=enforce")) return null;
+  return `CargoWall v2 preview enforcement is ON (${postureFlags.join(" ")}) - these knobs are experimental and can block traffic that an L4-only policy allowed`;
+}
+function modeNotices(mode, postureFlags) {
+  if (mode === "audit") return [AUDIT_NOTICE];
+  const preview = previewNotice(mode, postureFlags);
+  return preview ? [preview] : [];
+}
+function modeEcho(mode, apiFailurePosture) {
+  if (apiFailurePosture === null) return mode;
+  const fallback = apiFailurePosture === "local" ? mode : `${mode}; a failed fetch uses the policy-fetch failure posture`;
+  return `from the CodeCargo policy if one loads (fallback: ${fallback})`;
+}
+function sudoLockdownEcho(sudoLockdown, apiPolicy, fileSudoLockdown = null) {
+  if (fileSudoLockdown !== null && !apiPolicy) {
+    return `${fileSudoLockdown} (set by the config file, which replaces this step's input: ${sudoLockdown})`;
+  }
+  if (!apiPolicy) return String(sudoLockdown);
+  if (fileSudoLockdown === null) {
+    return `${sudoLockdown} (this step's input; a CodeCargo policy that sets sudo lockdown replaces it)`;
+  }
+  return `${sudoLockdown} (this step's input; a CodeCargo policy that sets sudo lockdown replaces it, and the config file's ${fileSudoLockdown} does when no policy loads)`;
+}
+function parseModeFile(raw) {
+  const value = raw?.trim();
+  return value === "enforce" || value === "audit" ? value : null;
+}
+function parsePostures(raw) {
+  if (raw === null) return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(parsed)) return null;
+  const clean = (v) => typeof v === "string" ? v.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 400) : "";
+  const lines = [];
+  for (const entry of parsed) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const l = entry;
+    const line = { posture: clean(l.posture), requested: clean(l.requested), applied: clean(l.applied) };
+    const reason = clean(l.reason);
+    if (reason) line.reason = reason;
+    if (line.posture) lines.push(line);
+  }
+  return lines;
+}
+function stepRulesWarning(postures, postureFlags) {
+  const line = postures?.find((l) => l.posture === "step-rules");
+  if (!line || line.applied !== "off") return null;
+  const why = line.reason ? `: ${line.reason}` : "";
+  const l7Asked = postureFlags.some((f) => f.startsWith("--tls-sni=") && f !== "--tls-sni=off");
+  const hint = l7Asked ? "" : " Step rules need `tls-sni: observe` or above.";
+  return `CargoWall dropped the per-step allow rules (\`steps\`), so every step gets the job's rules alone${why}.${hint}`;
+}
+function sudoLockdownReport(args) {
+  const fromFile = args.fileSetsLockdown === true && !args.policyLoaded;
+  const line = args.postures?.find((l) => l.posture === "sudo-lockdown");
+  if (line) {
+    if (line.applied === "true") return "Sudo lockdown: on";
+    return `Sudo lockdown: not applied${line.reason ? ` (${line.reason})` : ""}`;
+  }
+  if (args.postures !== null && args.pinnedBinary) {
+    if (args.inputSudoLockdown && args.policyLoaded) {
+      return "Sudo lockdown: off (set by the CodeCargo policy, which replaces this step's input: true)";
+    }
+    if (args.inputSudoLockdown && fromFile) {
+      return "Sudo lockdown: off (set by the config file, which replaces this step's input: true)";
+    }
+    return "Sudo lockdown: off";
+  }
+  const input = `this step's input: ${args.inputSudoLockdown}`;
+  if (fromFile) return `Sudo lockdown: not reported by cargowall (${input}, which the config file's sudoLockdown replaces)`;
+  if (!args.policyLoaded) return `Sudo lockdown: not reported by cargowall (${input}; no policy was loaded)`;
+  return `Sudo lockdown: not reported by cargowall (${input}, which a CodeCargo policy that sets sudo lockdown replaces)`;
+}
+function effectiveReport(args) {
+  const { inputMode, effective, downgraded, postureFlags } = args;
+  const sudo = sudoLockdownReport({
+    inputSudoLockdown: args.inputSudoLockdown,
+    policyLoaded: effective !== null && !downgraded,
+    pinnedBinary: args.pinnedBinary,
+    postures: args.postures,
+    fileSetsLockdown: args.fileSetsLockdown
+  });
+  if (downgraded) {
+    return {
+      info: ["Mode: audit (set by the policy-fetch failure posture)", sudo],
+      notices: modeNotices("audit", postureFlags)
+    };
+  }
+  if (effective === null) {
+    return {
+      info: [`Mode: ${inputMode} (no policy was loaded, so this step's configuration applies; cargowall's log says why)`, sudo],
+      notices: modeNotices(inputMode, postureFlags)
+    };
+  }
+  const notices = modeNotices(effective, postureFlags);
+  if (effective === "enforce" && inputMode === "audit") {
+    notices.unshift("CargoWall is enforcing: the CodeCargo policy's mode replaces this step's `mode: audit`");
+  }
+  return { info: [`Mode: ${effective} (set by the CodeCargo policy)`, sudo], notices };
+}
+
+// src/resolvconf.ts
+var import_fs6 = require("fs");
 var RESOLV_CONF = "/etc/resolv.conf";
 var RESOLV_CONF_BACKUP = "/etc/resolv.conf.cargowall.bak";
 var RESOLV_CONF_NEW = "/etc/resolv.conf.cargowall.new";
-async function lstatOrNull(path5) {
+async function lstatOrNull(path6) {
   try {
-    return await import_fs5.promises.lstat(path5);
+    return await import_fs6.promises.lstat(path6);
   } catch {
     return null;
   }
 }
 async function readResolvConf() {
   try {
-    return await import_fs5.promises.readFile(RESOLV_CONF, "utf8");
+    return await import_fs6.promises.readFile(RESOLV_CONF, "utf8");
   } catch {
     let contents = "";
     const code = await exec("sudo", ["cat", RESOLV_CONF], {
@@ -25854,6 +26874,66 @@ async function restartResolved() {
   }
 }
 
+// src/startup.ts
+var STARTUP_BOUNDS = [
+  { wait: "restarting a local Docker daemon (dockerRestartTimeout, pkg/network/docker.go)", seconds: 60 },
+  {
+    wait: "the sudo lockdown's checks, 10 s each (probeTimeout, pkg/lockdown/verify.go): the sudo probe, sudo -n -l with an allowlist, and a test -w for each of two Docker sockets",
+    seconds: 40
+  },
+  { wait: "the policy fetch (policyFetchTotalBudget, cmd/api.go)", seconds: 10 },
+  { wait: "the DNS proxy binding its listeners (cmd/start.go)", seconds: 10 },
+  {
+    wait: "the Docker probes in pkg/podenv, 2 s each: the socket's listener, three daemon requests (answerWithin), the runtime probe, the ping (pingWithBridges) and the unix socket diag",
+    seconds: 14
+  },
+  {
+    wait: "the nftables transactions, 2 s each (nftTimeout): the redirect, its own queries' zone, three guard tables, a retry",
+    seconds: 12
+  },
+  { wait: "listing Docker's networks (unaryTimeout, pkg/containers/network.go)", seconds: 5 },
+  { wait: "startup pre-resolution (preResolveDeadline, cmd/preresolve.go)", seconds: 5 },
+  { wait: "flushing systemd-resolved's cache, and its WaitDelay (pkg/network/dns_redirect.go)", seconds: 6 },
+  { wait: "the conntrack flush (ctFlushTimeout)", seconds: 2 }
+];
+var STARTUP_BOUNDS_SECONDS = STARTUP_BOUNDS.reduce((sum, b) => sum + b.seconds, 0);
+var STARTUP_TIMEOUT = Math.ceil(STARTUP_BOUNDS_SECONDS * 1.5 / 10) * 10;
+function enforcingRungRequested(postureFlags, mode) {
+  return mode !== "audit" && postureFlags.some((f) => /^--(container-egress|tls-sni)=enforce/.test(f));
+}
+var EXIT_REFUSED = 3;
+async function waitForReady(p, startedAtMs, timeoutMs = STARTUP_TIMEOUT * 1e3) {
+  let pid = null;
+  let liveness = null;
+  for (; ; ) {
+    if (await p.ready()) return { kind: "ready", pid };
+    const failure = await p.failure();
+    if (failure !== null) return { kind: "failed", failure };
+    if (p.exitCode() === EXIT_REFUSED) return { kind: "refused" };
+    pid = pid ?? await p.pid();
+    if (pid !== null && liveness !== "unknown") liveness = await p.liveness(pid);
+    if (pid !== null && liveness === "dead") {
+      const late = await p.failure();
+      if (late !== null) return { kind: "failed", failure: late };
+      if (p.exitCode() === EXIT_REFUSED) return { kind: "refused" };
+      return { kind: "died", pid };
+    }
+    const code = p.exitCode();
+    if (code !== null && liveness !== "alive") {
+      const late = await p.failure();
+      if (late !== null) return { kind: "failed", failure: late };
+      if (code === EXIT_REFUSED) return { kind: "refused" };
+      return { kind: "launcher-exited", code };
+    }
+    const waited = p.now() - startedAtMs;
+    if (waited >= timeoutMs) {
+      if (p.exitCode() === EXIT_REFUSED) return { kind: "refused" };
+      return { kind: "timeout", pid: pid ?? await p.pid(), waitedMs: waited };
+    }
+    await p.sleep(Math.min(1e3, timeoutMs - waited));
+  }
+}
+
 // src/start.ts
 var AUDIT_LOG = "/tmp/cargowall-audit.json";
 var CARGOWALL_LOG = "/tmp/cargowall.log";
@@ -25861,8 +26941,8 @@ var READY_FILE = "/tmp/cargowall-ready";
 var PID_FILE = "/tmp/cargowall.pid";
 var FAILURE_FILE = "/tmp/cargowall-failed";
 var DOWNGRADE_FILE = "/tmp/cargowall-downgrade";
-var STARTUP_TIMEOUT = 30;
-var EXIT_REFUSED = 3;
+var MODE_FILE = "/tmp/cargowall-mode";
+var POSTURES_FILE = "/tmp/cargowall-postures";
 var VALID_MODES = ["enforce", "audit"];
 var CONTAINER_EGRESS_VALUES = ["observe", "enforce"];
 var TLS_SNI_VALUES = ["off", "observe", "enforce", "enforce-pinned"];
@@ -25884,6 +26964,7 @@ ${logOutput}`);
   }
 }
 async function start() {
+  requireNoJobConfig(process.env);
   const modeInput = getInput("mode");
   const modeSupplied = VALID_MODES.includes(modeInput);
   let mode = modeInput || "enforce";
@@ -25896,7 +26977,6 @@ async function start() {
   const searchDomains = parseList(getMultilineInput("search-domains"));
   const githubServiceHosts = requireNonEmptyHostList("github-service-hosts");
   const azureInfraHosts = requireNonEmptyHostList("azure-infra-hosts");
-  const configFile = getInput("config-file");
   const sudoLockdown = getInput("sudo-lockdown") === "true";
   const debug2 = getInput("debug") === "true";
   const failOnUnsupported = getInput("fail-on-unsupported") === "true";
@@ -25905,6 +26985,9 @@ async function start() {
     containerEgress: getInput("container-egress"),
     tlsSni: getInput("tls-sni")
   });
+  const host = hostInputs({ bpfStats: getInput("bpf-stats"), cloudProvider: getInput("cloud-provider"), iface: getInput("interface") });
+  const config = await resolveConfigFile(getInput("config-file"), { allowedHosts, allowedCidrs, searchDomains });
+  const configFile = config?.path ?? null;
   startGroup("Starting CargoWall Firewall");
   const dnsResult = await detectDnsUpstream(getInput("dns-upstream"));
   const dnsUpstream = dnsResult.primary;
@@ -25924,7 +27007,6 @@ async function start() {
   ];
   if (mode === "audit") {
     args.push("--audit-mode");
-    notice("CargoWall running in AUDIT MODE - connections logged but NOT blocked");
   }
   if (debug2) {
     args.push("--debug");
@@ -25939,12 +27021,7 @@ async function start() {
   if (allowExistingConnections) {
     args.push("--allow-existing-connections");
   }
-  args.push(...postureFlags);
-  if (mode !== "audit" && postureFlags.includes("--container-egress=enforce")) {
-    notice(
-      `CargoWall v2 preview enforcement is ON (${postureFlags.join(" ")}) - these knobs are experimental and can block traffic that an L4-only policy allowed`
-    );
-  }
+  args.push(...postureFlags, ...host.args);
   const offline = getInput("offline") === "true";
   const apiUrl = getInput("api-url");
   const skipPolicyFetch = getInput("skip-policy-fetch") === "true";
@@ -25975,51 +27052,59 @@ async function start() {
   if (configFile) {
     args.push(`--config=${configFile}`);
   }
+  const apiFailurePosture = apiFailureLabel === null ? null : apiFailure.value;
+  if (apiFailurePosture === null) {
+    for (const notice2 of modeNotices(mode, postureFlags)) notice(notice2);
+  }
   info("Configuration:");
-  info(`  Mode: ${mode}`);
+  info(`  Mode: ${modeEcho(mode, apiFailurePosture)}`);
   if (allowedHosts) info(`  Allowed hosts: ${allowedHosts}`);
   if (allowedCidrs) info(`  Allowed CIDRs: ${allowedCidrs}`);
   if (searchDomains) info(`  Search domains: ${searchDomains}`);
   if (githubServiceHosts) info(`  GitHub service hosts: ${githubServiceHosts}`);
   if (azureInfraHosts) info(`  Azure infra hosts: ${azureInfraHosts}`);
-  if (configFile) info(`  Config file: ${configFile}`);
+  if (configFile) info(`  Config file: ${configFile}${apiFailurePosture === null ? "" : " (when no CodeCargo policy loads)"}`);
   const jobId = getInput("job-id");
   if (jobId) info(`  Job run ID: ${jobId}`);
-  info(`  Sudo lockdown: ${sudoLockdown}`);
+  info(`  Sudo lockdown: ${sudoLockdownEcho(sudoLockdown, apiFailurePosture !== null, config?.sudoLockdown ?? null)}`);
   if (postureFlags.length > 0) info(`  v2 preview postures: ${postureFlags.join(" ")}`);
+  const hostEcho = [...host.args, host.cloudProvider && `cloud-provider=${host.cloudProvider}`].filter(Boolean);
+  if (hostEcho.length > 0) info(`  Host settings: ${hostEcho.join(" ")}`);
   info(`  DNS upstream: ${dnsUpstream}`);
   if (apiFailureLabel) info(`  Policy-fetch failure posture: ${apiFailureLabel}`);
   if (skipPolicyFetch && apiUrl && !offline) {
     info("  Policy fetch: skipped \u2014 running this step's configuration; post-step audit push still attempted (needs id-token: write)");
   }
+  const cwEnv = cargowallEnv(process.env, {
+    configFile,
+    allowedHosts,
+    allowedCidrs,
+    searchDomains,
+    githubServiceHosts,
+    azureInfraHosts,
+    cloudProvider: host.cloudProvider
+  });
+  const sudo = await which("sudo", true);
+  const trustStore = trustStoreWarning(cwEnv.trustStore, apiFailurePosture, cwEnv.preserved);
+  if (trustStore) warning(trustStore);
   await repointResolvConf();
   info("Starting cargowall...");
   await clearStartupFiles();
-  const env = {
-    ...process.env,
-    CARGOWALL_DEFAULT_ACTION: "deny",
-    ...allowedHosts && { CARGOWALL_ALLOWED_HOSTS: allowedHosts },
-    ...allowedCidrs && { CARGOWALL_ALLOWED_CIDRS: allowedCidrs },
-    ...searchDomains && { CARGOWALL_SEARCH_DOMAINS: searchDomains },
-    // Always set: requireNonEmptyHostList guarantees these are non-empty, and omitting
-    // them would hand cargowall's narrower built-in defaults to the user unannounced.
-    CARGOWALL_GITHUB_SERVICE_HOSTS: githubServiceHosts,
-    CARGOWALL_AZURE_INFRA_HOSTS: azureInfraHosts
-  };
-  const logFd = (0, import_fs7.openSync)(CARGOWALL_LOG, "w");
+  const logFd = (0, import_fs8.openSync)(CARGOWALL_LOG, "w");
   const spawnedAtMs = Date.now();
+  const spawnedAtMono = performance.now();
   saveState("cargowall-spawned-at", String(spawnedAtMs));
-  const child2 = (0, import_child_process.spawn)("sudo", [...sudoPreserveEnvArgs(env), "cargowall", ...args], {
+  const child2 = (0, import_child_process.spawn)(sudo, [...sudoPreserveEnvArgs(cwEnv.preserved), "cargowall", ...args], {
     detached: true,
     stdio: ["ignore", logFd, logFd],
-    env
+    env: cwEnv.env
   });
   let exitCode = null;
   child2.on("exit", (code) => {
     exitCode = code;
   });
   child2.unref();
-  (0, import_fs7.closeSync)(logFd);
+  (0, import_fs8.closeSync)(logFd);
   const spawnedPid = child2.pid;
   if (!spawnedPid) {
     throw new Error("Failed to start cargowall process");
@@ -26036,7 +27121,7 @@ async function start() {
     const refused = failure.refused !== null || exitCode === EXIT_REFUSED;
     return handleStartupFailure(
       `CargoWall failed to start. Network filtering is not active. ${failureReason}`,
-      refused ? refusedMessage(failureReason) : `CargoWall failed to start: ${failureReason}`,
+      refused ? refusedMessage(failureReason, failure.refused) : `CargoWall failed to start: ${failureReason}`,
       failOnUnsupported || refused
     );
   };
@@ -26051,63 +27136,73 @@ async function start() {
       true
     );
   };
-  let cargowallPid = null;
-  let ready = false;
-  for (let i = 0; i < STARTUP_TIMEOUT; i++) {
-    try {
-      if ((await import_fs6.promises.stat(READY_FILE)).mtimeMs >= spawnedAtMs - STALE_SLACK_MS) {
-        ready = true;
-        break;
-      }
-    } catch {
-    }
-    const failure = await readFailureFile(spawnedAtMs);
-    if (failure !== null) {
-      return failFromSentinel(failure);
-    }
-    if (exitCode === EXIT_REFUSED) {
+  const waited = await waitForReady({
+    // Read like the other state files (readFreshStateFile): a stale ready
+    // file that survived a failed clearStartupFiles rm must not short-circuit
+    // the wait with a false "ready" while this run's cargowall is still coming
+    // up, and the sentinel counts only when root-owned.
+    ready: async () => await readFreshStateFile(READY_FILE, spawnedAtMs) !== null,
+    failure: () => readFailureFile(spawnedAtMs),
+    pid: () => readPidFile(spawnedAtMs),
+    liveness: processLiveness,
+    exitCode: () => exitCode,
+    now: () => performance.now(),
+    sleep: sleep2
+  }, spawnedAtMono);
+  const pinnedBinary = !getInput("binary-path") && !getInput("source-ref");
+  switch (waited.kind) {
+    case "failed":
+      return failFromSentinel(waited.failure);
+    case "refused":
       return failRefusedByExit();
-    }
-    cargowallPid = cargowallPid ?? await readPidFile(spawnedAtMs);
-    if (cargowallPid !== null && await processLiveness(cargowallPid) === "dead") {
-      const late = await readFailureFile(spawnedAtMs);
-      if (late !== null) {
-        return failFromSentinel(late);
-      }
-      if (exitCode === EXIT_REFUSED) {
-        return failRefusedByExit();
-      }
-      error("CargoWall process exited unexpectedly");
+    case "died":
+    case "launcher-exited":
+      error(waited.kind === "died" ? "CargoWall process exited unexpectedly" : `CargoWall's launcher exited with status ${waited.code} with no live cargowall seen`);
       await showLastLog();
-      return handleStartupFailure(
-        "CargoWall failed to start. Network filtering is not active.",
-        "CargoWall failed to start",
-        failOnUnsupported
-      );
+      if (enforcingRungRequested(postureFlags, mode) && !failOnUnsupported) return handleStartupFailure("", enforcingRungFailure("failed to start", postureFlags), true);
+      return handleStartupFailure("CargoWall failed to start. Network filtering is not active.", "CargoWall failed to start", failOnUnsupported);
+    case "timeout":
+      error(`Timeout waiting for cargowall to be ready: not ready after ${Math.round(waited.waitedMs / 1e3)}s ` + (pinnedBinary ? `(the pinned cargowall's own bounds on its startup sum to about ${STARTUP_BOUNDS_SECONDS}s; see src/startup.ts)` : "(a binary-path or source-ref cargowall, whose startup bounds were never summed)"));
+      await showLastLog();
+      await stopCargowall([waited.pid, spawnedPid]);
+      if (enforcingRungRequested(postureFlags, mode) && !failOnUnsupported) return handleStartupFailure("", enforcingRungFailure("timed out starting up", postureFlags), true);
+      return handleStartupFailure("CargoWall timed out. Network filtering is not active.", "CargoWall timed out starting up", failOnUnsupported);
+    case "ready":
+      break;
+    default: {
+      const unhandled = waited;
+      throw new Error(`unhandled startup outcome ${JSON.stringify(unhandled)}`);
     }
-    await sleep2(1e3);
   }
-  if (!ready) {
-    if (exitCode === EXIT_REFUSED) {
-      return failRefusedByExit();
-    }
-    error("Timeout waiting for cargowall to be ready");
-    await showLastLog();
-    await stopCargowall([cargowallPid ?? await readPidFile(spawnedAtMs), spawnedPid]);
-    return handleStartupFailure(
-      "CargoWall timed out. Network filtering is not active.",
-      "CargoWall timed out starting up",
-      failOnUnsupported
-    );
-  }
+  let cargowallPid = waited.pid;
   info("CargoWall is ready");
   await warnOnDowngrade(spawnedAtMs);
+  const postures = parsePostures(await readFreshStateFile(POSTURES_FILE, spawnedAtMs));
+  const stepRules = stepRulesWarning(postures, postureFlags);
+  if (stepRules) warning(stepRules);
+  if (apiFailurePosture !== null) {
+    const report = effectiveReport({
+      inputMode: mode,
+      inputSudoLockdown: sudoLockdown,
+      effective: parseModeFile(await readFreshStateFile(MODE_FILE, spawnedAtMs)),
+      downgraded: await readDowngradeFile(spawnedAtMs) !== null,
+      postureFlags,
+      pinnedBinary,
+      postures,
+      fileSetsLockdown: config?.sudoLockdown != null
+    });
+    for (const line of report.info) info(line);
+    for (const notice2 of report.notices) notice(notice2);
+  } else if (config && config.sudoLockdown !== null) {
+    info(sudoLockdownReport({ inputSudoLockdown: sudoLockdown, policyLoaded: false, pinnedBinary, postures, fileSetsLockdown: true }));
+  }
   cargowallPid = cargowallPid ?? await readPidFile(spawnedAtMs);
   const reportedPid = cargowallPid ?? spawnedPid;
   setOutput("supported", "true");
   setOutput("pid", reportedPid);
   saveState("cargowall-pid", String(reportedPid));
   endGroup();
+  if (configFile) await requireConfigLoaded(CARGOWALL_LOG, configFile);
   notice("CargoWall firewall is active. Network egress is being filtered.");
   if (debug2) {
     startGroup("CargoWall Debug Log");
@@ -26141,16 +27236,10 @@ async function sudoKillZero(pid) {
   return rc === 0;
 }
 async function readPidFile(spawnedAtMs) {
-  try {
-    if ((await import_fs6.promises.stat(PID_FILE)).mtimeMs < spawnedAtMs - STALE_SLACK_MS) {
-      return null;
-    }
-    const out = await import_fs6.promises.readFile(PID_FILE, "utf8");
-    const pid = parseInt(out.trim(), 10);
-    return Number.isInteger(pid) && pid > 0 ? pid : null;
-  } catch {
-    return null;
-  }
+  const raw = await readFreshStateFile(PID_FILE, spawnedAtMs);
+  if (raw === null) return null;
+  const pid = parseInt(raw.trim(), 10);
+  return Number.isInteger(pid) && pid > 0 ? pid : null;
 }
 async function clearStartupFiles() {
   const rc = await exec("sudo", ["rm", "-f", READY_FILE, PID_FILE, FAILURE_FILE, DOWNGRADE_FILE], {
@@ -26180,12 +27269,13 @@ function sentinelRefusal(raw) {
   const m = /^refused=([a-z][a-z-]{0,63})$/.exec(lines[1]);
   return m ? m[1] : null;
 }
-function refusedMessage(reason) {
-  return `CargoWall refused to start: ${reason}. This runner cannot give the job the enforcement it asked for, and carrying on would run it with no firewall at all, so the step fails even with fail-on-unsupported: false.`;
+function refusedMessage(reason, refused = null) {
+  const why = refused === "config" ? "The configuration this step gave it doesn't load. Fix it: carrying on" : "This runner cannot give the job the enforcement it asked for, and carrying on";
+  return `CargoWall refused to start: ${reason}. ${why} would run it with no firewall at all, so the step fails even with fail-on-unsupported: false.`;
 }
 async function readFailureFile(spawnedAtMs) {
   try {
-    if ((await import_fs6.promises.stat(FAILURE_FILE)).mtimeMs < spawnedAtMs - STALE_SLACK_MS) {
+    if ((await import_fs7.promises.stat(FAILURE_FILE)).mtimeMs < spawnedAtMs - STALE_SLACK_MS) {
       return null;
     }
   } catch {
@@ -26195,23 +27285,25 @@ async function readFailureFile(spawnedAtMs) {
   return raw === null ? null : { reason: sentinelReason(raw), refused: sentinelRefusal(raw) };
 }
 var MAX_STATE_FILE_BYTES = 8192;
+var stateFileOwner = { uid: 0 };
 async function readStateFile(filePath) {
   try {
-    if (!(await import_fs6.promises.lstat(filePath)).isFile()) return null;
+    if (!(await import_fs7.promises.lstat(filePath)).isFile()) return null;
   } catch {
     return null;
   }
   let handle;
   try {
-    handle = await import_fs6.promises.open(
+    handle = await import_fs7.promises.open(
       filePath,
-      import_fs7.constants.O_RDONLY | import_fs7.constants.O_NOFOLLOW | import_fs7.constants.O_NONBLOCK
+      import_fs8.constants.O_RDONLY | import_fs8.constants.O_NOFOLLOW | import_fs8.constants.O_NONBLOCK
     );
   } catch {
     return null;
   }
   try {
-    if (!(await handle.stat()).isFile()) return null;
+    const st = await handle.stat();
+    if (!st.isFile() || st.uid !== stateFileOwner.uid) return null;
     const buf = Buffer.alloc(MAX_STATE_FILE_BYTES);
     const { bytesRead } = await handle.read(buf, 0, MAX_STATE_FILE_BYTES, 0);
     return buf.toString("utf8", 0, bytesRead);
@@ -26223,14 +27315,17 @@ async function readStateFile(filePath) {
   }
 }
 async function readDowngradeFile(spawnedAtMs) {
+  return readFreshStateFile(DOWNGRADE_FILE, spawnedAtMs);
+}
+async function readFreshStateFile(filePath, spawnedAtMs) {
   try {
-    if ((await import_fs6.promises.stat(DOWNGRADE_FILE)).mtimeMs < spawnedAtMs - STALE_SLACK_MS) {
+    if ((await import_fs7.promises.stat(filePath)).mtimeMs < spawnedAtMs - STALE_SLACK_MS) {
       return null;
     }
   } catch {
     return null;
   }
-  return readStateFile(DOWNGRADE_FILE);
+  return readStateFile(filePath);
 }
 function isLockdownRecord(raw) {
   if (raw === null) return false;
@@ -26262,10 +27357,16 @@ async function warnOnDowngrade(spawnedAtMs) {
   if (message) warning(message);
 }
 async function stopCargowall(pids) {
+  if (pids[0] == null) {
+    info("No root-owned cargowall pidfile; stopping cargowall through its launcher");
+  }
   for (const pid of pids) {
     if (pid == null) continue;
     await exec("sudo", ["kill", String(pid)], { ignoreReturnCode: true, silent: true });
   }
+}
+function enforcingRungFailure(what, postureFlags) {
+  return `CargoWall ${what}, and this run asked to enforce ${postureFlags.join(" ")}: fail-on-unsupported: false doesn't run such a job without its firewall`;
 }
 async function handleStartupFailure(warnMessage, throwMessage, failOnUnsupported) {
   await restoreDns();
@@ -26339,7 +27440,7 @@ function parseList(lines) {
   return lines.flatMap((line) => line.split(",")).map((entry) => entry.trim()).filter(Boolean).join(",");
 }
 function sleep2(ms) {
-  return new Promise((resolve2) => setTimeout(resolve2, ms));
+  return new Promise((resolve3) => setTimeout(resolve3, ms));
 }
 
 // src/lifecycle.ts
