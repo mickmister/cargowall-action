@@ -21,6 +21,8 @@ jobs:
 
       - run: npm ci
 
+      - run: node scripts/generate-pre-action.mjs --check
+
       - run: npm run build
 
       - name: Fail if dist/ is out of date

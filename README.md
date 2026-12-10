@@ -69,24 +69,43 @@ jobs:
 
 ### Start before other actions' pre hooks
 
-This fork supports `start-phase: pre` (default: `main`). Put CargoWall before
-actions such as Thoth whose initialization runs in a pre hook:
+Use the optional `/pre` entry point **instead of** the root action to initialize
+CargoWall before regular steps and subsequent action pre hooks, such as Thoth's.
+The root action continues to initialize in its main step and registers no pre hook.
+Replace `<ref>` below with a commit or release that includes the `/pre` entry point:
 
 ```yaml
-- uses: mickmister/cargowall-action@vk/46e5-vd-multi-instanc
+- uses: code-cargo/cargowall-action/pre@<ref>
+  id: cargowall
   with:
-    start-phase: pre
     mode: audit
     offline: 'true'
 - uses: plengauer/Thoth/actions/instrument/job@v5
 ```
 
-CargoWall starts once in its pre hook, re-publishes its outputs in main, and
-keeps its existing post summary/cleanup. Post hooks run in reverse order, so
-CargoWall remains active through the later action's cleanup. Configuration and
-custom binaries must already exist at pre time; files produced by checkout or
-earlier regular steps are unavailable. Initial runner setup, action downloads,
-and CargoWall's own startup before it is ready are outside this coverage.
+The variant uses the same inputs and startup implementation as the root action.
+The example selects audit/offline mode; these are not required for early startup.
+Its main hook only publishes `steps.cargowall.outputs.supported` and `pid`; it
+does not retry failed or partially completed initialization. Existing post
+reporting is retained. When CargoWall precedes another action, its post hook
+runs after that action's post hook, allowing reporting of that activity while
+the firewall remains running.
+
+Early startup has additional requirements:
+
+- Supplied `config-file` and `binary-path` files must already exist on the runner.
+  Checkout and all other regular steps have not run yet, even if listed above
+  CargoWall. The normal CargoWall binary download still works.
+- Input and step-environment expressions must be evaluable before regular steps;
+  do not depend on earlier regular-step outputs or environment changes.
+- The workflow main step's `if` does **not** gate its pre hook. Use a job-level
+  condition when the entire job, including early startup, should be conditional.
+- Use a remote `uses: owner/repo/pre@ref` reference. GitHub does not support pre
+  hooks for local actions (`uses: ./pre`); the variant fails rather than starting
+  late. The root action still supports local main-step use.
+
+Coverage begins only after CargoWall is ready. Runner preparation, initial action
+downloads, and CargoWall's own initialization are outside this coverage.
 
 ### How Hostnames Match
 
