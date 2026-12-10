@@ -18,12 +18,7 @@ npm install
 npm run build
 ```
 
-The `dist/` directory must be committed — GitHub Actions runs the compiled output directly.
-
-The root `action.yml` is also the source for the early-start variant's metadata.
-`npm run build` generates `pre/action.yml` with the same inputs and outputs but
-different hook entry points. Commit that file too; do not edit it directly.
-`npm test` checks that it is up to date before running the unit tests.
+The `dist/` directory must be committed — GitHub Actions runs the compiled output directly. Along with the generated pre/action.yml file.
 
 ### Bumping the cargowall version
 
