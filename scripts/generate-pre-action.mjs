@@ -3,7 +3,8 @@ import { posix } from 'node:path'
 import { parseDocument } from 'yaml'
 
 const root = new URL('../', import.meta.url)
-const document = parseDocument(await readFile(new URL('action.yml', root), 'utf8'))
+const baseYamlContent = await readFile(new URL('action.yml', root), 'utf8')
+const document = parseDocument(baseYamlContent)
 if (document.errors.length > 0) throw document.errors[0]
 
 const runs = document.get('runs').toJSON()
@@ -11,10 +12,9 @@ document.commentBefore = ' Generated from ../action.yml by npm run build. Do not
 document.set('name', 'CargoWall eBPF Firewall — early startup')
 document.set('description', 'Start CargoWall before regular steps and subsequent action pre hooks')
 document.set('runs', {
-  using: runs.using,
-  pre: posix.join('..', runs.main),
   ...runs,
-  main: '../dist/publish-startup-result/index.js',
+  pre: posix.join('..', runs.main),
+  main: posix.join('..', 'dist/publish-startup-result/index.js'),
   post: posix.join('..', runs.post),
 })
 

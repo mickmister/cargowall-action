@@ -1,10 +1,10 @@
 import * as core from '@actions/core'
 import { readStartupResult } from './startup-result'
 
+// This main entrypoint just publishes step output with info from the pre phase.
 function run(): void {
   try {
     const result = readStartupResult()
-    // Pre has no named step outputs. Publish them here without initializing again.
     core.setOutput('supported', String(result.supported))
     if (result.pid !== null) core.setOutput('pid', result.pid)
   } catch (error) {

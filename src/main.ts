@@ -15,8 +15,6 @@ async function run(): Promise<void> {
     }
 
     const result = await start()
-    // Also used as the /pre action's pre hook. Only a completed initialization
-    // supplies outputs to its main hook; start() can save a pid and then throw.
     saveStartupResult(result.supported)
   } catch (error) {
     if (error instanceof Error) {

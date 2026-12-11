@@ -69,43 +69,19 @@ jobs:
 
 ### Start before other actions' pre hooks
 
-Use the optional `/pre` entry point **instead of** the root action to initialize
-CargoWall before regular steps and subsequent action pre hooks, such as Thoth's.
-The root action continues to initialize in its main step and registers no pre hook.
-Replace `<ref>` below with a commit or release that includes the `/pre` entry point:
+Use the `/pre` action entry point to initialize CargoWall before other pre hooks that actions may have in your workflow. It uses the same inputs as the root action.
 
 ```yaml
-- uses: code-cargo/cargowall-action/pre@<ref>
+- uses: code-cargo/cargowall-action/pre@v1
   id: cargowall
   with:
-    mode: audit
-    offline: 'true'
-- uses: plengauer/Thoth/actions/instrument/job@v5
+    allowed-hosts: |
+      registry.npmjs.org
+      otherhost.com
+- uses: otheraction/actions/instrument-with-pre-action@v1
 ```
 
-The variant uses the same inputs and startup implementation as the root action.
-The example selects audit/offline mode; these are not required for early startup.
-Its main hook only publishes `steps.cargowall.outputs.supported` and `pid`; it
-does not retry failed or partially completed initialization. Existing post
-reporting is retained. When CargoWall precedes another action, its post hook
-runs after that action's post hook, allowing reporting of that activity while
-the firewall remains running.
-
-Early startup has additional requirements:
-
-- Supplied `config-file` and `binary-path` files must already exist on the runner.
-  Checkout and all other regular steps have not run yet, even if listed above
-  CargoWall. The normal CargoWall binary download still works.
-- Input and step-environment expressions must be evaluable before regular steps;
-  do not depend on earlier regular-step outputs or environment changes.
-- The workflow main step's `if` does **not** gate its pre hook. Use a job-level
-  condition when the entire job, including early startup, should be conditional.
-- Use a remote `uses: owner/repo/pre@ref` reference. GitHub does not support pre
-  hooks for local actions (`uses: ./pre`); the variant fails rather than starting
-  late. The root action still supports local main-step use.
-
-Coverage begins only after CargoWall is ready. Runner preparation, initial action
-downloads, and CargoWall's own initialization are outside this coverage.
+Note that because this is running earlier in the workflow, values passed in cannot depend on a file in the repository. Even if the checkout step is placed before this in the workflow job, the parameters will be evaluated during the pre phase of the action and will run before the checkout.
 
 ### How Hostnames Match
 

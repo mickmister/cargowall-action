@@ -1,7 +1,6 @@
 import * as core from '@actions/core'
 
-// Action-private state shared by the /pre variant's initialization and main.
-// The pid itself is already saved by start() for post reporting.
+// Action-private state shared by the pre action variant's initialization and main.
 const STARTUP_RESULT = 'cargowall-startup-result'
 
 export type StartupResult =

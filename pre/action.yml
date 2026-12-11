@@ -190,7 +190,7 @@ outputs:
 
 runs:
   using: node24
-  pre: ../dist/main/index.js
   main: ../dist/publish-startup-result/index.js
   post: ../dist/post/index.js
   post-if: always()
+  pre: ../dist/main/index.js
