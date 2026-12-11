@@ -1,5 +1,5 @@
 import * as core from '@actions/core'
-import { readStartupResult } from '../src/startup-result'
+import { readStartupResult } from './startup-result'
 
 function run(): void {
   try {

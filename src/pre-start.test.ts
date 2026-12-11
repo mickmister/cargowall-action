@@ -51,7 +51,7 @@ beforeAll(async () => {
   })
   initialize = initialized.outputFiles[0].text
   publish = (await build({
-    entryPoints: [path.join(root, 'pre/publish-startup-result.ts')],
+    entryPoints: [path.join(__dirname, 'pre-variant-main-phase.ts')],
     bundle: true, platform: 'node', format: 'cjs', write: false,
   })).outputFiles[0].text
 })

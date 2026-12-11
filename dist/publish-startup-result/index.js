@@ -19646,7 +19646,7 @@ function readStartupResult() {
   throw new Error("Invalid saved CargoWall startup result; startup will not be retried in main.");
 }
 
-// pre/publish-startup-result.ts
+// src/pre-variant-main-phase.ts
 function run() {
   try {
     const result = readStartupResult();

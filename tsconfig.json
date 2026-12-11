@@ -3,7 +3,7 @@
     "target": "ES2022",
     "module": "commonjs",
     "outDir": "./dist",
-    "rootDir": ".",
+    "rootDir": "./src",
     "strict": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
@@ -12,5 +12,5 @@
     "declaration": false,
     "sourceMap": false
   },
-  "include": ["src/**/*", "pre/**/*.ts"]
+  "include": ["src/**/*"]
 }
