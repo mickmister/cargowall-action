@@ -81,7 +81,9 @@ Use the `/pre` action entry point to initialize CargoWall before other pre hooks
 - uses: otheraction/actions/instrument-with-pre-action@v1
 ```
 
-Note that because this is running earlier in the workflow, values passed in cannot depend on a file in the repository. Even if the checkout step is placed before this in the workflow job, the parameters will be evaluated during the pre phase of the action and will run before the checkout.
+Configuration must be available before regular steps run. Repository files and outputs from earlier steps are not available yet, even if those steps appear before CargoWall.
+
+A step-level `if` does not control early startup; use a job-level condition.
 
 ### How Hostnames Match
 
