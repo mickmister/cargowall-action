@@ -120,7 +120,7 @@ describe('pre-start action', () => {
     expect(pre.runs).toEqual({
       using: main.runs.using,
       pre: `../${main.runs.main}`,
-      main: '../dist/publish-startup-result/index.js',
+      main: '../dist/pre-variant-main-phase/index.js',
       post: `../${main.runs.post}`,
       'post-if': main.runs['post-if'],
     })

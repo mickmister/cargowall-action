@@ -14,7 +14,7 @@ document.set('description', 'Start CargoWall before regular steps and subsequent
 document.set('runs', {
   ...runs,
   pre: posix.join('..', runs.main),
-  main: posix.join('..', 'dist/publish-startup-result/index.js'),
+  main: posix.join('..', 'dist/pre-variant-main-phase/index.js'),
   post: posix.join('..', runs.post),
 })
 
