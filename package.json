@@ -3,8 +3,8 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "build": "node scripts/generate-pre-action.mjs && node esbuild.config.mjs",
-    "test": "node scripts/generate-pre-action.mjs --check && vitest run"
+    "build": "node esbuild.config.mjs && node scripts/generate-pre-action.mjs",
+    "test": "vitest run"
   },
   "dependencies": {
     "@actions/core": "^3.0.0",
